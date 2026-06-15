@@ -3,6 +3,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.season import get_current_season
+from app.core.season_type import SeasonType, season_type_query
 from app.db.session import get_db
 from app.models import ContextualizedImpact, Player, PlayerOnOffStats
 from app.schemas.impact import (
@@ -21,6 +22,7 @@ async def get_impact_leaderboard(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
     sort_by: str = Query(default="net", pattern="^(net|offense|defense)$"),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get players ranked by contextualized impact.
@@ -31,6 +33,7 @@ async def get_impact_leaderboard(
         sort_by: Sort field - 'net', 'offense', or 'defense'
     """
     season = season or get_current_season()
+    _ = season_type
     # Determine sort column
     sort_column = {
         "net": ContextualizedImpact.contextualized_net_impact,
@@ -72,10 +75,12 @@ async def get_all_player_impacts(
     season: str | None = Query(default=None),
     limit: int = Query(default=100, le=500),
     offset: int = Query(default=0, ge=0),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get impact data for all players with pagination."""
     season = season or get_current_season()
+    _ = season_type
     results = (
         db.query(Player, PlayerOnOffStats, ContextualizedImpact)
         .outerjoin(PlayerOnOffStats, (Player.id == PlayerOnOffStats.player_id) & (PlayerOnOffStats.season == season))
@@ -100,10 +105,12 @@ async def get_all_player_impacts(
 async def get_player_impact(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get detailed impact data for a specific player."""
     season = season or get_current_season()
+    _ = season_type
     result = (
         db.query(Player, PlayerOnOffStats, ContextualizedImpact)
         .outerjoin(PlayerOnOffStats, (Player.id == PlayerOnOffStats.player_id) & (PlayerOnOffStats.season == season))

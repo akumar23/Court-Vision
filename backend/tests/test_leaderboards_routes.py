@@ -295,3 +295,47 @@ class TestLeaderboardCaching:
             assert second == first, "InMemoryBackend should serve the cached body"
         finally:
             session.close()
+
+
+class TestSeasonTypeQueryParam:
+    """Regression tests for the ``?season_type=...`` query parameter.
+
+    The DB tables are not yet split by season type — these tests pin
+    the wire-format contract: the param is accepted, validated, and a
+    bogus value returns 422. When the schema migration lands in pass 2,
+    these tests are joined by behaviour assertions for the playoff path.
+    """
+
+    def test_regular_season_explicit(
+        self,
+        seeded_session: Callable[..., Session],
+        make_client: Callable[[], TestClient],
+    ) -> None:
+        seeded_session(_seed_leaderboard_rows).close()
+        client = make_client()
+        resp = client.get("/api/leaderboards/offensive?season_type=regular_season")
+        assert resp.status_code == 200
+        assert len(resp.json()) == 3
+
+    def test_playoffs_returns_200(
+        self,
+        seeded_session: Callable[..., Session],
+        make_client: Callable[[], TestClient],
+    ) -> None:
+        seeded_session(_seed_leaderboard_rows).close()
+        client = make_client()
+        # Today this returns the same rows as ``regular_season`` because the
+        # DB doesn't carry a ``season_type`` column yet. The contract is
+        # that the route accepts and validates the param without crashing.
+        resp = client.get("/api/leaderboards/offensive?season_type=playoffs")
+        assert resp.status_code == 200
+
+    def test_invalid_season_type_is_422(
+        self,
+        seeded_session: Callable[..., Session],
+        make_client: Callable[[], TestClient],
+    ) -> None:
+        seeded_session(_seed_leaderboard_rows).close()
+        client = make_client()
+        resp = client.get("/api/leaderboards/offensive?season_type=banana")
+        assert resp.status_code == 422

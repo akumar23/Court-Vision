@@ -33,11 +33,8 @@ MARGINAL_DEFENSE_FACTOR = Decimal("1.08")
 # Marginal points per win multiplier
 MARGINAL_PTS_PER_WIN_FACTOR = Decimal("0.32")
 
-# Minutes per game for WS/48 calculation
+# Minutes per game for WS/48 calculation (also the per-48 basis for pace)
 MINUTES_PER_GAME = Decimal("48")
-
-# Possessions per minute estimate (league average ~2.08)
-POSSESSIONS_PER_MINUTE = Decimal("2.08")
 
 # Quantization for output
 TWO_PLACES = Decimal("0.01")
@@ -107,16 +104,29 @@ class WinSharesCalculator:
         self.league_pace = league_pace
         self.league_ppp = league_ppp
 
-    def _estimate_player_possessions(self, minutes: Decimal) -> Decimal:
-        """Estimate a player's individual possessions from minutes.
+    def _estimate_player_possessions(
+        self, minutes: Decimal, team_pace: Decimal
+    ) -> Decimal:
+        """Estimate a player's individual possessions from minutes and team pace.
+
+        A player on the floor accumulates possessions at the team's pace
+        (possessions per 48 minutes), so::
+
+            possessions = minutes * (team_pace / 48)
+
+        This is team-specific: a player on a fast team is credited with more
+        possessions per minute than one on a slow team. The previous flat
+        league-average estimate (~2.08 poss/min) could not capture that, which
+        biased OWS for players on pace outliers.
 
         Args:
             minutes: Total minutes played.
+            team_pace: Team pace (possessions per 48 minutes).
 
         Returns:
             Estimated possessions.
         """
-        return minutes * POSSESSIONS_PER_MINUTE
+        return minutes * team_pace / MINUTES_PER_GAME
 
     def _calculate_marginal_pts_per_win(self, team_pace: Decimal) -> Decimal:
         """Calculate marginal points per win for a team's pace.
@@ -221,7 +231,9 @@ class WinSharesCalculator:
             return None
 
         marginal_pts_per_win = self._calculate_marginal_pts_per_win(player.team_pace)
-        player_possessions = self._estimate_player_possessions(player.minutes)
+        player_possessions = self._estimate_player_possessions(
+            player.minutes, player.team_pace
+        )
 
         ows = self._calculate_ows(
             player.off_rating,

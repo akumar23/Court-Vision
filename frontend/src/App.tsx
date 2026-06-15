@@ -3,6 +3,7 @@ import { Routes, Route } from 'react-router-dom'
 import Layout from './components/Layout'
 import ErrorBoundary from './components/ErrorBoundary'
 import { SeasonProvider } from './context/SeasonContext'
+import { SeasonTypeProvider } from './context/SeasonTypeContext'
 
 // Heavy pages (charts via recharts/d3, data-dense tables) are code-split so
 // the initial bundle only loads what's needed for the first route.
@@ -40,18 +41,20 @@ function App() {
   return (
     <ErrorBoundary>
       <SeasonProvider>
-        <Layout>
-          <Routes>
-            <Route path="/" element={<RouteElement><LeaderboardPage /></RouteElement>} />
-            <Route path="/league-leaders" element={<RouteElement><LeagueLeadersPage /></RouteElement>} />
-            <Route path="/players" element={<RouteElement><PlayersPage /></RouteElement>} />
-            <Route path="/players/:id" element={<RouteElement><PlayerDetailPage /></RouteElement>} />
-            <Route path="/leaderboard" element={<RouteElement><LeaderboardPage /></RouteElement>} />
-            <Route path="/impact" element={<RouteElement><ImpactPage /></RouteElement>} />
-            <Route path="/play-types" element={<RouteElement><PlayTypesPage /></RouteElement>} />
-            <Route path="/player-card" element={<RouteElement><PlayerCardPage /></RouteElement>} />
-          </Routes>
-        </Layout>
+        <SeasonTypeProvider>
+          <Layout>
+            <Routes>
+              <Route path="/" element={<RouteElement><LeaderboardPage /></RouteElement>} />
+              <Route path="/league-leaders" element={<RouteElement><LeagueLeadersPage /></RouteElement>} />
+              <Route path="/players" element={<RouteElement><PlayersPage /></RouteElement>} />
+              <Route path="/players/:id" element={<RouteElement><PlayerDetailPage /></RouteElement>} />
+              <Route path="/leaderboard" element={<RouteElement><LeaderboardPage /></RouteElement>} />
+              <Route path="/impact" element={<RouteElement><ImpactPage /></RouteElement>} />
+              <Route path="/play-types" element={<RouteElement><PlayTypesPage /></RouteElement>} />
+              <Route path="/player-card" element={<RouteElement><PlayerCardPage /></RouteElement>} />
+            </Routes>
+          </Layout>
+        </SeasonTypeProvider>
       </SeasonProvider>
     </ErrorBoundary>
   )

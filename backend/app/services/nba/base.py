@@ -22,6 +22,7 @@ import logging
 import time
 from typing import Any, TypeVar
 
+from app.core.season_type import SeasonType, normalise, to_nba_api_form
 from app.services import nba_data as _nd
 from app.services.rate_limiter import (
     CircuitBreakerError,
@@ -217,43 +218,62 @@ class BaseNBAClient:
             return max(0, _nd.nba_api_circuit_breaker.recovery_timeout - elapsed)
         return 0
 
-    def _get_cache_key(self, prefix: CacheKeyPrefix, season: str) -> str:
-        """Build a cache key for the given data type and season.
+    def _get_cache_key(
+        self,
+        prefix: CacheKeyPrefix,
+        season: str,
+        season_type: SeasonType | str | None = None,
+    ) -> str:
+        """Build a cache key for the given data type, season, and season type.
 
         Args:
             prefix: Cache key prefix
             season: NBA season string
+            season_type: Optional season type. When ``None``, the legacy
+                key shape ``"<prefix>:<season>"`` is used to preserve
+                backward compatibility with already-cached entries. Pass
+                an explicit value (typically the default
+                ``SeasonType.REGULAR_SEASON``) to opt into the
+                season-type-aware key shape ``"<prefix>:<season>:<season_type>"``.
 
         Returns:
             Formatted cache key
         """
-        return f"{prefix.value}:{season}"
+        if season_type is None:
+            return f"{prefix.value}:{season}"
+        return f"{prefix.value}:{season}:{normalise(season_type).value}"
 
     def _get_pt_measure_stats(
         self,
         measure_type: str,
         cache_prefix: CacheKeyPrefix,
         season: str,
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> list[dict]:
         """Shared fetcher for LeagueDashPtStats measure-type variants.
 
         Used by the elbow/post/paint touch breakdown endpoints which all hit
         the same underlying endpoint with a different pt_measure_type.
         """
-        cache_key = self._get_cache_key(cache_prefix, season)
+        st = normalise(season_type)
+        cache_key = self._get_cache_key(cache_prefix, season, st)
 
         if not self.bypass_cache:
             cached = _nd.redis_cache.get(cache_key)
             if cached is not None:
                 logger.info(
-                    "Cache hit for %s stats (season: %s)", measure_type, season
+                    "Cache hit for %s stats (season: %s, season_type: %s)",
+                    measure_type,
+                    season,
+                    st.value,
                 )
                 return cached
 
         logger.info(
-            "Cache miss for %s stats (season: %s), fetching from API",
+            "Cache miss for %s stats (season: %s, season_type: %s), fetching from API",
             measure_type,
             season,
+            st.value,
         )
         stats = self._request_with_retry(
             _nd.LeagueDashPtStats,
@@ -261,6 +281,7 @@ class BaseNBAClient:
             per_mode_simple="PerGame",
             player_or_team="Player",
             pt_measure_type=measure_type,
+            season_type_all_star=to_nba_api_form(st),
         )
         result = stats.get_normalized_dict()["LeagueDashPtStats"]
 

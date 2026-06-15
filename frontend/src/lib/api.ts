@@ -1,6 +1,7 @@
 import type { GameLog, ImpactLeaderboardEntry, Player, PlayerCardOption, PlayerDetail, PlayerImpact, PlayerPerGameStats } from '@/types'
 import type { PlayTypeKey, PlayTypeLeaderboardResponse, PlayTypeSortBy, PlayerPlayTypeStats } from '@/types/playType'
 import type { PlayerCardData } from '@/types/playerCard'
+import type { SeasonType } from '@/context/SeasonTypeContext'
 
 const API_BASE = '/api'
 
@@ -12,57 +13,80 @@ async function fetchJson<T>(url: string): Promise<T> {
   return response.json()
 }
 
+/**
+ * Build a query string from a set of typed parameters, omitting any that
+ * are ``undefined`` / ``null`` / empty. Centralises ``season_type`` plumbing
+ * so each method below stays readable.
+ */
+function qs(params: Record<string, string | number | undefined | null>): string {
+  const sp = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue
+    sp.set(k, String(v))
+  }
+  const s = sp.toString()
+  return s ? `?${s}` : ''
+}
+
 export const api = {
   seasons: {
     list: () => fetchJson<string[]>('/players/seasons'),
   },
   players: {
-    list: (params?: { season?: string; position?: string; team?: string }) => {
-      const searchParams = new URLSearchParams()
-      if (params?.season) searchParams.set('season', params.season)
-      if (params?.position) searchParams.set('position', params.position)
-      if (params?.team) searchParams.set('team', params.team)
-      const query = searchParams.toString()
-      return fetchJson<Player[]>(`/players${query ? `?${query}` : ''}`)
-    },
+    list: (params?: { season?: string; position?: string; team?: string; seasonType?: SeasonType }) =>
+      fetchJson<Player[]>(
+        `/players${qs({
+          season: params?.season,
+          position: params?.position,
+          team: params?.team,
+          season_type: params?.seasonType,
+        })}`,
+      ),
     available: () => fetchJson<PlayerCardOption[]>('/players/available'),
-    get: (id: number, season?: string) => {
-      const query = season ? `?season=${season}` : ''
-      return fetchJson<PlayerDetail>(`/players/${id}${query}`)
-    },
-    card: (id: number, season?: string) => {
-      const query = season ? `?season=${season}` : ''
-      return fetchJson<PlayerCardData>(`/players/${id}/card${query}`)
-    },
-    gameLogs: (id: number, season?: string) => {
-      const query = season ? `?season=${season}` : ''
-      return fetchJson<GameLog[]>(`/players/${id}/games${query}`)
-    },
+    get: (id: number, season?: string, seasonType?: SeasonType) =>
+      fetchJson<PlayerDetail>(`/players/${id}${qs({ season, season_type: seasonType })}`),
+    card: (id: number, season?: string, seasonType?: SeasonType) =>
+      fetchJson<PlayerCardData>(`/players/${id}/card${qs({ season, season_type: seasonType })}`),
+    gameLogs: (id: number, season?: string, seasonType?: SeasonType) =>
+      fetchJson<GameLog[]>(`/players/${id}/games${qs({ season, season_type: seasonType })}`),
   },
   leaderboards: {
-    offensive: (season?: string, limit = 50) =>
-      fetchJson<Player[]>(`/leaderboards/offensive?limit=${limit}${season ? `&season=${season}` : ''}`),
-    defensive: (season?: string, limit = 50) =>
-      fetchJson<Player[]>(`/leaderboards/defensive?limit=${limit}${season ? `&season=${season}` : ''}`),
-    overall: (season?: string, limit = 50) =>
-      fetchJson<Player[]>(`/leaderboards/overall?limit=${limit}${season ? `&season=${season}` : ''}`),
-    perGame: (sortBy: string, season?: string, limit = 10) =>
-      fetchJson<PlayerPerGameStats[]>(`/leaderboards/per-game?sort_by=${sortBy}&limit=${limit}${season ? `&season=${season}` : ''}`),
+    offensive: (season?: string, limit = 50, seasonType?: SeasonType) =>
+      fetchJson<Player[]>(
+        `/leaderboards/offensive${qs({ limit, season, season_type: seasonType })}`,
+      ),
+    defensive: (season?: string, limit = 50, seasonType?: SeasonType) =>
+      fetchJson<Player[]>(
+        `/leaderboards/defensive${qs({ limit, season, season_type: seasonType })}`,
+      ),
+    overall: (season?: string, limit = 50, seasonType?: SeasonType) =>
+      fetchJson<Player[]>(
+        `/leaderboards/overall${qs({ limit, season, season_type: seasonType })}`,
+      ),
+    perGame: (sortBy: string, season?: string, limit = 10, seasonType?: SeasonType) =>
+      fetchJson<PlayerPerGameStats[]>(
+        `/leaderboards/per-game${qs({ sort_by: sortBy, limit, season, season_type: seasonType })}`,
+      ),
     seasons: () => fetchJson<{ season: string }[]>('/leaderboards/seasons'),
   },
   impact: {
-    leaderboard: (season?: string, sortBy: 'net' | 'offense' | 'defense' = 'net', limit = 50) =>
+    leaderboard: (
+      season?: string,
+      sortBy: 'net' | 'offense' | 'defense' = 'net',
+      limit = 50,
+      seasonType?: SeasonType,
+    ) =>
       fetchJson<ImpactLeaderboardEntry[]>(
-        `/impact/leaderboard?limit=${limit}&sort_by=${sortBy}${season ? `&season=${season}` : ''}`
+        `/impact/leaderboard${qs({ limit, sort_by: sortBy, season, season_type: seasonType })}`,
       ),
-    list: (season?: string, limit = 100, offset = 0) =>
+    list: (season?: string, limit = 100, offset = 0, seasonType?: SeasonType) =>
       fetchJson<PlayerImpact[]>(
-        `/impact/players?limit=${limit}&offset=${offset}${season ? `&season=${season}` : ''}`
+        `/impact/players${qs({ limit, offset, season, season_type: seasonType })}`,
       ),
-    get: (playerId: number, season?: string) => {
-      const query = season ? `?season=${season}` : ''
-      return fetchJson<PlayerImpact>(`/impact/players/${playerId}${query}`)
-    },
+    get: (playerId: number, season?: string, seasonType?: SeasonType) =>
+      fetchJson<PlayerImpact>(
+        `/impact/players/${playerId}${qs({ season, season_type: seasonType })}`,
+      ),
   },
   playTypes: {
     leaderboard: (
@@ -70,18 +94,26 @@ export const api = {
       sortBy: PlayTypeSortBy = 'ppp',
       season?: string,
       limit = 50,
-      minPoss = 50
+      minPoss = 50,
+      seasonType?: SeasonType,
     ) =>
       fetchJson<PlayTypeLeaderboardResponse>(
-        `/play-types/leaderboard?play_type=${playType}&sort_by=${sortBy}&limit=${limit}&min_poss=${minPoss}${season ? `&season=${season}` : ''}`
+        `/play-types/leaderboard${qs({
+          play_type: playType,
+          sort_by: sortBy,
+          limit,
+          min_poss: minPoss,
+          season,
+          season_type: seasonType,
+        })}`,
       ),
-    list: (season?: string, limit = 50, offset = 0) =>
+    list: (season?: string, limit = 50, offset = 0, seasonType?: SeasonType) =>
       fetchJson<PlayerPlayTypeStats[]>(
-        `/play-types/players?limit=${limit}&offset=${offset}${season ? `&season=${season}` : ''}`
+        `/play-types/players${qs({ limit, offset, season, season_type: seasonType })}`,
       ),
-    get: (playerId: number, season?: string) => {
-      const query = season ? `?season=${season}` : ''
-      return fetchJson<PlayerPlayTypeStats>(`/play-types/players/${playerId}${query}`)
-    },
+    get: (playerId: number, season?: string, seasonType?: SeasonType) =>
+      fetchJson<PlayerPlayTypeStats>(
+        `/play-types/players/${playerId}${qs({ season, season_type: seasonType })}`,
+      ),
   },
 }

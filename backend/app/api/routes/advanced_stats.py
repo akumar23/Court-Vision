@@ -8,6 +8,7 @@ from sqlalchemy import asc, desc
 from sqlalchemy.orm import Session
 
 from app.core.season import get_current_season
+from app.core.season_type import SeasonType, season_type_query
 from app.db.session import get_db
 from app.models import Player
 from app.models.advanced_stats import PlayerAdvancedStats
@@ -157,6 +158,7 @@ async def get_advanced_stats(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=500),
     offset: int = Query(default=0, ge=0),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get advanced stats for all players with pagination.
@@ -167,6 +169,7 @@ async def get_advanced_stats(
         offset: Number of results to skip
     """
     season = season or get_current_season()
+    _ = season_type
     results = (
         db.query(Player, PlayerAdvancedStats, PlayerClutchStatsModel)
         .outerjoin(
@@ -196,6 +199,7 @@ async def get_advanced_stats(
 async def get_player_advanced_stats(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get advanced stats for a single player.
@@ -205,6 +209,7 @@ async def get_player_advanced_stats(
         season: NBA season string
     """
     season = season or get_current_season()
+    _ = season_type
     result = (
         db.query(Player, PlayerAdvancedStats, PlayerClutchStatsModel)
         .outerjoin(
@@ -232,6 +237,7 @@ async def get_player_advanced_stats(
 async def get_player_shot_zones(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get shot zone distribution for a single player.
@@ -241,6 +247,7 @@ async def get_player_shot_zones(
         season: NBA season string
     """
     season = season or get_current_season()
+    _ = season_type
     player = db.query(Player).filter(Player.id == player_id).first()
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
@@ -292,6 +299,7 @@ async def get_defensive_leaderboard(
         default="overall",
         description="Defensive category to sort by",
     ),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get defensive leaderboard sorted by the specified category's DFG% differential.
@@ -304,6 +312,7 @@ async def get_defensive_leaderboard(
         sort_by: Defensive category - 'rim', 'overall', or 'three_point'
     """
     season = season or get_current_season()
+    _ = season_type
     # Determine sort column (most negative pct_plusminus = best defender)
     sort_column = {
         "rim": PlayerDefensiveStatsModel.rim_pct_plusminus,
@@ -331,6 +340,7 @@ async def get_defensive_leaderboard(
 async def get_player_defensive_profile(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get defensive profile for a single player.
@@ -340,6 +350,7 @@ async def get_player_defensive_profile(
         season: NBA season string
     """
     season = season or get_current_season()
+    _ = season_type
     result = (
         db.query(Player, PlayerDefensiveStatsModel)
         .outerjoin(

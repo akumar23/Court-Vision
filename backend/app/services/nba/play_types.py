@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
+from app.core.season_type import SeasonType, normalise, to_nba_api_form
 from app.services import nba_data as _nd
 from app.services.nba.constants import (
     DEFENSIVE_PLAY_TYPE_MAPPING,
@@ -28,14 +29,15 @@ class PlayTypesMixin:
         self,
         play_type: str,
         season: str = "2024-25",
-        season_type: str = "Regular Season",
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> list[dict]:
         """Get synergy play type stats for all players.
 
         Args:
             play_type: Play type name (e.g., "Isolation", "PRBallHandler")
             season: NBA season string (e.g., "2024-25")
-            season_type: "Regular Season" or "Playoffs"
+            season_type: SeasonType or its string value ("regular_season"/"playoffs",
+                or the NBA-API form "Regular Season"/"Playoffs").
 
         Returns:
             List of player play type stat dictionaries
@@ -44,29 +46,35 @@ class PlayTypesMixin:
             CircuitBreakerError: If circuit breaker is open
             RateLimitError: If rate limited after max retries
         """
-        cache_key = f"{CacheKeyPrefix.NBA_PLAY_TYPE_STATS.value}:{play_type}:{season}"
+        st = normalise(season_type)
+        cache_key = (
+            f"{CacheKeyPrefix.NBA_PLAY_TYPE_STATS.value}:{play_type}:{season}:{st.value}"
+        )
 
         # Check cache first (unless bypassed)
         if not self.bypass_cache:
             cached = _nd.redis_cache.get(cache_key)
             if cached is not None:
                 logger.info(
-                    "Cache hit for play type stats (type: %s, season: %s)",
+                    "Cache hit for play type stats (type: %s, season: %s, season_type: %s)",
                     play_type,
                     season,
+                    st.value,
                 )
                 return cached
 
         logger.info(
-            "Cache miss for play type stats (type: %s, season: %s), fetching from API",
+            "Cache miss for play type stats (type: %s, season: %s, season_type: %s),"
+            " fetching from API",
             play_type,
             season,
+            st.value,
         )
 
         synergy = self._request_with_retry(
             _nd.SynergyPlayTypes,
             season=season,
-            season_type_all_star=season_type,
+            season_type_all_star=to_nba_api_form(st),
             play_type_nullable=play_type,
             player_or_team_abbreviation="P",  # Player stats
             type_grouping_nullable="offensive",  # Offensive play types
@@ -81,6 +89,7 @@ class PlayTypesMixin:
         self,
         season: str = "2024-25",
         progress_callback: callable | None = None,
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> dict[int, PlayerPlayTypeData]:
         """Fetch and combine play type data for all players.
 
@@ -112,7 +121,9 @@ class PlayTypesMixin:
             print(f"  - Fetching {api_name} stats ({idx + 1}/{len(play_types)})...")
 
             try:
-                play_type_data = self.get_synergy_play_type_stats(api_name, season)
+                play_type_data = self.get_synergy_play_type_stats(
+                    api_name, season, season_type=season_type
+                )
 
                 for player in play_type_data:
                     player_id = player.get("PLAYER_ID")
@@ -164,14 +175,15 @@ class PlayTypesMixin:
         self,
         play_type: str,
         season: str = "2024-25",
-        season_type: str = "Regular Season",
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> list[dict]:
         """Get defensive synergy play type stats for all players.
 
         Args:
             play_type: Play type name (e.g., "Isolation", "PRBallHandler")
             season: NBA season string (e.g., "2024-25")
-            season_type: "Regular Season" or "Playoffs"
+            season_type: SeasonType or string ("regular_season"/"playoffs"
+                or the NBA-API "Regular Season"/"Playoffs").
 
         Returns:
             List of player defensive play type stat dictionaries
@@ -180,8 +192,10 @@ class PlayTypesMixin:
             CircuitBreakerError: If circuit breaker is open
             RateLimitError: If rate limited after max retries
         """
+        st = normalise(season_type)
         cache_key = (
             f"{CacheKeyPrefix.NBA_DEFENSIVE_PLAY_TYPE_STATS.value}:{play_type}:{season}"
+            f":{st.value}"
         )
 
         # Check cache first (unless bypassed)
@@ -189,23 +203,26 @@ class PlayTypesMixin:
             cached = _nd.redis_cache.get(cache_key)
             if cached is not None:
                 logger.info(
-                    "Cache hit for defensive play type stats (type: %s, season: %s)",
+                    "Cache hit for defensive play type stats (type: %s, season: %s,"
+                    " season_type: %s)",
                     play_type,
                     season,
+                    st.value,
                 )
                 return cached
 
         logger.info(
-            "Cache miss for defensive play type stats (type: %s, season: %s), "
-            "fetching from API",
+            "Cache miss for defensive play type stats (type: %s, season: %s,"
+            " season_type: %s), fetching from API",
             play_type,
             season,
+            st.value,
         )
 
         synergy = self._request_with_retry(
             _nd.SynergyPlayTypes,
             season=season,
-            season_type_all_star=season_type,
+            season_type_all_star=to_nba_api_form(st),
             play_type_nullable=play_type,
             player_or_team_abbreviation="P",  # Player stats
             type_grouping_nullable="defensive",  # Defensive play types
@@ -220,6 +237,7 @@ class PlayTypesMixin:
         self,
         season: str = "2024-25",
         progress_callback: callable | None = None,
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> dict[int, PlayerDefensivePlayTypeData]:
         """Fetch and combine defensive play type data for all players.
 
@@ -260,7 +278,9 @@ class PlayTypesMixin:
             )
 
             try:
-                play_type_data = self.get_defensive_play_type_stats(api_name, season)
+                play_type_data = self.get_defensive_play_type_stats(
+                    api_name, season, season_type=season_type
+                )
 
                 for player in play_type_data:
                     player_id = player.get("PLAYER_ID")

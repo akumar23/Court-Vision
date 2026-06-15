@@ -17,6 +17,7 @@ Design notes:
 
 from __future__ import annotations
 
+import logging
 import statistics
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -25,6 +26,8 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.models import Player, PlayerAdvancedStats, PlayerComputedAdvanced, SeasonStats
+
+logger = logging.getLogger(__name__)
 
 # Stat accessor signature: (season_stats, advanced, computed) -> float | None.
 # Keeps the category config declarative and composable.
@@ -213,6 +216,22 @@ def compute_composite_rankings(
                 value = -float(raw) if spec.lower_is_better else float(raw)
                 present_values.append(value)
                 present_indices.append(idx)
+            # A stat with many eligible players but zero spread (every value
+            # identical) z-scores to all zeros and silently drops out of the
+            # composite. That is almost always a data-quality problem (a column
+            # that failed to populate, so every row is NULL→default or a
+            # constant), not a real basketball signal — surface it loudly.
+            if len(present_values) > 1 and len(set(present_values)) == 1:
+                logger.warning(
+                    "composite_leaderboard: %s/%s has zero variance across %d "
+                    "eligible players for season %s (all == %s); it contributes "
+                    "no signal. Check that the underlying column is populated.",
+                    cat.key,
+                    spec.key,
+                    len(present_values),
+                    season,
+                    present_values[0],
+                )
             z_map = _z_scores(present_values)
             stat_z[(cat.key, spec.key)] = {
                 present_indices[i]: z for i, z in z_map.items()

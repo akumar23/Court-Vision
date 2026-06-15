@@ -4,6 +4,8 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+backend/.cache/
+backend/.local/
 
 # Environment
 .env
@@ -39,3 +41,4 @@ celerybeat-schedule
 .DS_Store
 Thumbs.db
 .claude/settings.local.json
+.claude/worktrees/

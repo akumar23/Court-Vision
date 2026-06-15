@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { CortexPlayer } from '@/data/cortexTypes'
 import type { GameLog } from '@/types'
 import { api } from '@/lib/api'
+import { useSeasonType } from '@/context/SeasonTypeContext'
 import { SectionHeader } from './shared'
 
 type SortField =
@@ -52,9 +53,10 @@ export default function GameLogsTab({ player }: { player: CortexPlayer }) {
   const [searchQuery, setSearchQuery] = useState('')
   const searchId = useId()
 
+  const { seasonType } = useSeasonType()
   const { data: gameLogs, isLoading, isError } = useQuery({
-    queryKey: ['gameLogs', player.id],
-    queryFn: () => api.players.gameLogs(Number(player.id)),
+    queryKey: ['gameLogs', player.id, seasonType],
+    queryFn: () => api.players.gameLogs(Number(player.id), undefined, seasonType),
     enabled: !!player.id,
   })
 

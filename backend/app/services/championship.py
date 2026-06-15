@@ -213,13 +213,19 @@ def compute_playoff_ts_drop(
         if total_freq > 0:
             return weighted_drop / total_freq
 
-    # fallback: legacy usage-tier heuristic when shot-zone data is missing.
+    # Fallback when shot-zone data is missing: approximate the drop from usage.
+    # This is aligned with the shot-mix model above, where self-generated looks
+    # (THREE_SELF_CREATED 0.020) drop more than spot-up looks (0.010). Higher
+    # usage means more self-creation and more playoff defensive attention, so
+    # the larger drop goes to high-usage players; low-usage spot-up role
+    # players hold their efficiency best. (The earlier version had this
+    # inverted — high usage mapped to the smallest drop.)
     usg = safe_float(getattr(advanced, "usg_pct", None), 0.20)
     if usg >= 0.28:
-        return 0.010
+        return 0.028
     if usg >= 0.22:
         return 0.018
-    return 0.028
+    return 0.010
 
 
 class ChampionshipCalculator:

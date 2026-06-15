@@ -5,6 +5,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.season import get_current_season
+from app.core.season_type import SeasonType, season_type_query
 from app.db.session import get_db
 from app.models import Player
 from app.models.career_stats import PlayerCareerStats as PlayerCareerStatsModel
@@ -114,6 +115,7 @@ async def get_computed_stats(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=500),
     offset: int = Query(default=0, ge=0),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get computed advanced stats for all players with pagination.
@@ -127,6 +129,7 @@ async def get_computed_stats(
         offset: Number of results to skip
     """
     season = season or get_current_season()
+    _ = season_type
     results = (
         db.query(Player, PlayerComputedAdvanced)
         .outerjoin(
@@ -151,6 +154,7 @@ async def get_computed_stats(
 async def get_player_computed_stats(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get computed advanced stats for a single player.
@@ -160,6 +164,7 @@ async def get_player_computed_stats(
         season: NBA season string
     """
     season = season or get_current_season()
+    _ = season_type
     result = (
         db.query(Player, PlayerComputedAdvanced)
         .outerjoin(
@@ -234,6 +239,7 @@ async def get_shooting_tracking(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=500),
     offset: int = Query(default=0, ge=0),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get shooting tracking stats for all players with pagination.
@@ -244,6 +250,7 @@ async def get_shooting_tracking(
         offset: Number of results to skip
     """
     season = season or get_current_season()
+    _ = season_type
     results = (
         db.query(Player, PlayerShootingTracking)
         .outerjoin(
@@ -268,6 +275,7 @@ async def get_shooting_tracking(
 async def get_player_shooting_tracking(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get shooting tracking stats for a single player.
@@ -277,6 +285,7 @@ async def get_player_shooting_tracking(
         season: NBA season string
     """
     season = season or get_current_season()
+    _ = season_type
     result = (
         db.query(Player, PlayerShootingTracking)
         .outerjoin(

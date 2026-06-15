@@ -17,9 +17,18 @@ LEAGUE_AVG_NET_RATING = Decimal("0.0")  # League average net rating is ~0
 MIN_MINUTES_THRESHOLD = Decimal("100")  # Minimum minutes for reliable impact
 FULL_RELIABILITY_MINUTES = Decimal("1000")  # Minutes for full reliability weight
 
-# Opponent quality multipliers
-STARTER_MINUTES_MULTIPLIER = Decimal("1.2")  # Impact vs starters weighted higher
-BENCH_MINUTES_MULTIPLIER = Decimal("0.8")  # Impact vs bench weighted lower
+# Neutral opponent-quality multiplier. A real opponent-quality adjustment needs
+# per-possession matchup data (who the player actually shared the floor with),
+# which this batch calculator is not given. See _opponent_quality_factor().
+NEUTRAL_OPPONENT_FACTOR = Decimal("1.0")
+
+# Share of the teammate-quality adjustment attributed to each side of the ball.
+# Offensive on/off swings are more teammate-driven (shot-making, spacing, and
+# gravity from co-stars) than defensive ones, so a larger share of the
+# teammate adjustment is removed from the offensive differential. These are two
+# independent attributions of the same adjustment, so they need NOT sum to 1.0.
+OFF_TEAMMATE_DEPENDENCY = Decimal("0.6")
+DEF_TEAMMATE_DEPENDENCY = Decimal("0.4")
 
 
 @dataclass
@@ -38,8 +47,9 @@ class ContextualizedImpactData:
     avg_teammate_net_rating: Decimal
     teammate_adjustment: Decimal
 
-    # Opponent quality context
-    pct_minutes_vs_starters: Decimal
+    # Opponent quality context. pct_minutes_vs_starters is None until
+    # per-possession matchup data is available; the factor is neutral (1.0).
+    pct_minutes_vs_starters: Decimal | None
     opponent_quality_factor: Decimal
 
     # Reliability
@@ -64,7 +74,8 @@ class ImpactCalculator:
 
     Where:
     - teammate_adjustment = avg_teammate_net_rating - league_avg
-    - opponent_quality_factor = weighted average based on starter/bench minutes
+    - opponent_quality_factor = neutral 1.0 (no real matchup data available;
+      see _opponent_quality_factor)
     - reliability_factor = min(1.0, sqrt(minutes / FULL_RELIABILITY_MINUTES))
     """
 
@@ -168,43 +179,29 @@ class ImpactCalculator:
         factor = ratio.sqrt() if hasattr(ratio, "sqrt") else Decimal(str(float(ratio) ** 0.5))
         return min(Decimal("1.0"), factor)
 
-    def _estimate_opponent_quality_factor(self, player_id: int) -> tuple[Decimal, Decimal]:
-        """Estimate opponent quality factor.
+    def _opponent_quality_factor(self, player_id: int) -> tuple[Decimal | None, Decimal]:
+        """Opponent-quality multiplier for a player's impact.
 
-        Without detailed matchup data, we estimate based on minutes distribution.
-        Players with more minutes likely faced more starters.
+        A correct opponent-quality adjustment needs per-possession matchup
+        data (who the player actually shared the floor against), which this
+        batch calculator is not given. The previous implementation inferred a
+        "% of minutes vs starters" from the player's own total minutes — but
+        minutes played says nothing about opponent strength. In practice it
+        simply re-scaled impact by a step function of minutes (already captured
+        by the reliability factor) and systematically biased against low-minute
+        players, who were also penalised once via their on-court net rating.
+
+        Until matchup data is plumbed through, we apply a neutral factor of 1.0
+        (no adjustment) and report the starter share as unknown (None).
 
         Args:
-            player_id: Player to estimate for
+            player_id: Player to estimate for (unused; kept for call symmetry).
 
         Returns:
-            Tuple of (pct_vs_starters, quality_factor)
+            Tuple of (pct_vs_starters, quality_factor): pct is None because it
+            is not measured, and the factor is a neutral 1.0.
         """
-        on_off = self.on_off_data.get(player_id)
-        if not on_off:
-            return Decimal("0.5"), Decimal("1.0")
-
-        total_minutes = on_off.on_court_min
-
-        # Estimate: Players with more minutes faced proportionally more starters
-        # This is a simplification - real RAPM would use actual matchup data
-        if total_minutes > Decimal("1500"):
-            pct_starters = Decimal("0.70")
-        elif total_minutes > Decimal("1000"):
-            pct_starters = Decimal("0.60")
-        elif total_minutes > Decimal("500"):
-            pct_starters = Decimal("0.50")
-        else:
-            pct_starters = Decimal("0.40")
-
-        # Calculate weighted quality factor
-        pct_bench = Decimal("1.0") - pct_starters
-        quality_factor = (
-            pct_starters * STARTER_MINUTES_MULTIPLIER
-            + pct_bench * BENCH_MINUTES_MULTIPLIER
-        )
-
-        return pct_starters, quality_factor
+        return None, NEUTRAL_OPPONENT_FACTOR
 
     def calculate_impact(self, player_id: int) -> ContextualizedImpactData | None:
         """Calculate contextualized impact for a single player.
@@ -229,7 +226,7 @@ class ImpactCalculator:
         teammate_adjustment = avg_teammate_rating - self._league_avg_net_rating
 
         # Opponent quality
-        pct_starters, opponent_factor = self._estimate_opponent_quality_factor(player_id)
+        pct_starters, opponent_factor = self._opponent_quality_factor(player_id)
 
         # Reliability
         total_minutes = on_off.on_court_min
@@ -242,8 +239,8 @@ class ImpactCalculator:
         # Calculate contextualized impact
         # Adjust raw diff by teammate context, then scale by opponent quality and reliability
         adjusted_net = raw_net_diff - teammate_adjustment
-        adjusted_off = raw_off_diff - (teammate_adjustment * Decimal("0.6"))  # Offense more teammate-dependent
-        adjusted_def = raw_def_diff - (teammate_adjustment * Decimal("0.4"))  # Defense less teammate-dependent
+        adjusted_off = raw_off_diff - (teammate_adjustment * OFF_TEAMMATE_DEPENDENCY)
+        adjusted_def = raw_def_diff - (teammate_adjustment * DEF_TEAMMATE_DEPENDENCY)
 
         contextualized_net = (adjusted_net * opponent_factor * reliability).quantize(Decimal("0.01"))
         contextualized_off = (adjusted_off * opponent_factor * reliability).quantize(Decimal("0.01"))

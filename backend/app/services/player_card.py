@@ -11,7 +11,7 @@ import logging
 import math
 from decimal import Decimal
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -272,17 +272,21 @@ class PlayerCardService:
         all_in_one_row = self._first(PlayerAllInOneMetrics)
         card_all_in_one = self._build_all_in_one(all_in_one_row)
 
-        matchup_rows = (
+        # Load the player's matchups once and reuse everywhere. The matchup
+        # log only needs the top 5 by possessions, but portability and the
+        # opponent-tier breakdown both need the full set — previously each of
+        # those re-queried PlayerMatchups, so a single card issued this query
+        # three times.
+        all_matchups = (
             self._db.query(PlayerMatchups)
             .filter(
                 PlayerMatchups.player_id == self._player_id,
                 PlayerMatchups.season == self._season,
             )
             .order_by(PlayerMatchups.partial_poss.desc())
-            .limit(5)
             .all()
         )
-        card_matchups = self._build_matchups(matchup_rows)
+        card_matchups = self._build_matchups(all_matchups[:5])
 
         # Extra models for computed metrics
         shooting_tracking = self._first(PlayerShootingTracking)
@@ -332,6 +336,7 @@ class PlayerCardService:
             defender_distance=defender_distance,
             rim_gravity_score=rim_gravity_score,
             paint_touches_per_game=paint_touches_per_game,
+            matchups=all_matchups,
         )
         card_championship = self._compute_championship(
             season_stat,
@@ -349,7 +354,7 @@ class PlayerCardService:
         card_luck = self._compute_luck_adjusted(
             on_off, season_stat, clutch_stats, advanced, player
         )
-        card_opponent_tiers = self._compute_opponent_tiers(matchup_rows)
+        card_opponent_tiers = self._compute_opponent_tiers(all_matchups)
         card_lineup_ctx = self._build_lineup_context(on_off)
 
         # Tracking data sections
@@ -473,6 +478,75 @@ class PlayerCardService:
             .filter(model.player_id == self._player_id, model.season == self._season)
             .all()
         )
+
+    # ------------------------------------------------------------------
+    # Season-global cached lookups
+    #
+    # These are identical for every player card in a season but expensive to
+    # build (each scans a full season table). They're cached in Redis so the
+    # cost is paid once per season per TTL window instead of once per request.
+    # Redis being unavailable degrades gracefully to recomputing in-process.
+    # ------------------------------------------------------------------
+
+    # Positions/tiers only change when the nightly refresh reseeds the season,
+    # so an hour is comfortably fresh. invalidate_season() also clears these
+    # (the keys end in ":{season}").
+    _SEASON_LOOKUP_TTL = 3600
+
+    def _get_player_position_map(self) -> dict[int, str | None]:
+        """nba_id -> position for every player, cached per season.
+
+        Used by portability to classify a player's matchup opponents. Building
+        it scans the whole players table, so it's cached rather than rebuilt on
+        every card request.
+        """
+        cache_key = f"player_card:positions:{self._season}"
+        cached = redis_cache.get(cache_key)
+        if cached is not None:
+            return {int(nba_id): pos for nba_id, pos in cached.items()}
+
+        positions = {
+            p.nba_id: p.position
+            for p in self._db.query(Player.nba_id, Player.position).all()
+            if p.nba_id is not None
+        }
+        redis_cache.set(cache_key, positions, ttl=self._SEASON_LOOKUP_TTL)
+        return positions
+
+    def _get_opponent_tier_map(self) -> dict[int, str]:
+        """player_id -> opponent tier for the season, cached across requests.
+
+        ``OpponentTierCalculator.assign_tiers`` depends only on season-wide
+        all-in-one / computed-advanced / season-stats tables, so the result is
+        identical for every player card in the season. Computing it loads three
+        full season tables (~600 rows each), so the assignment dict is cached.
+        """
+        cache_key = f"player_card:opponent_tiers:{self._season}"
+        cached = redis_cache.get(cache_key)
+        if cached is not None:
+            return {int(pid): tier for pid, tier in cached.items()}
+
+        all_aio = {
+            row.player_id: row
+            for row in self._db.query(PlayerAllInOneMetrics)
+            .filter(PlayerAllInOneMetrics.season == self._season)
+            .all()
+        }
+        all_comp = {
+            row.player_id: row
+            for row in self._db.query(PlayerComputedAdvanced)
+            .filter(PlayerComputedAdvanced.season == self._season)
+            .all()
+        }
+        all_ss = {
+            row.player_id: row
+            for row in self._db.query(SeasonStats)
+            .filter(SeasonStats.season == self._season)
+            .all()
+        }
+        tier_map = OpponentTierCalculator().assign_tiers(all_aio, all_comp, all_ss)
+        redis_cache.set(cache_key, tier_map, ttl=self._SEASON_LOOKUP_TTL)
+        return tier_map
 
     # ------------------------------------------------------------------
     # Section builders
@@ -702,15 +776,37 @@ class PlayerCardService:
         Qualifying set: players with non-null rapm_defense and >= 500 total
         season minutes (via SeasonStats.total_minutes — same minutes source
         used elsewhere in this service for season aggregates). Ranks are
-        1-indexed, descending by rapm_defense. Returns None if the player
-        isn't in the qualifying set.
+        1-indexed, descending by rapm_defense (1 = best). Returns None if the
+        player isn't in the qualifying set.
+
+        Computed as the player's own value plus a COUNT of strictly-better
+        qualifiers, so the database does the ranking. The old version pulled
+        every qualifying row (~400) and linearly scanned for the player on
+        each request. Tied players share a rank (standard competition ranking).
         """
         qualifying_minutes = 500
-        rows = (
-            self._db.query(
-                PlayerAllInOneMetrics.player_id,
-                PlayerAllInOneMetrics.rapm_defense,
+
+        player_rapm = (
+            self._db.query(PlayerAllInOneMetrics.rapm_defense)
+            .join(
+                SeasonStats,
+                (SeasonStats.player_id == PlayerAllInOneMetrics.player_id)
+                & (SeasonStats.season == PlayerAllInOneMetrics.season),
             )
+            .filter(
+                PlayerAllInOneMetrics.player_id == self._player_id,
+                PlayerAllInOneMetrics.season == self._season,
+                PlayerAllInOneMetrics.rapm_defense.isnot(None),
+                SeasonStats.total_minutes.isnot(None),
+                SeasonStats.total_minutes >= qualifying_minutes,
+            )
+            .scalar()
+        )
+        if player_rapm is None:
+            return None
+
+        better = (
+            self._db.query(func.count(PlayerAllInOneMetrics.player_id))
             .join(
                 SeasonStats,
                 (SeasonStats.player_id == PlayerAllInOneMetrics.player_id)
@@ -721,14 +817,11 @@ class PlayerCardService:
                 PlayerAllInOneMetrics.rapm_defense.isnot(None),
                 SeasonStats.total_minutes.isnot(None),
                 SeasonStats.total_minutes >= qualifying_minutes,
+                PlayerAllInOneMetrics.rapm_defense > player_rapm,
             )
-            .order_by(PlayerAllInOneMetrics.rapm_defense.desc())
-            .all()
+            .scalar()
         )
-        for idx, row in enumerate(rows, start=1):
-            if row.player_id == self._player_id:
-                return idx
-        return None
+        return int(better or 0) + 1
 
     def _build_career(
         self, career_rows: list[PlayerCareerStats], player: Player
@@ -880,23 +973,14 @@ class PlayerCardService:
         defender_distance=None,
         rim_gravity_score: float = 0.0,
         paint_touches_per_game: float = 0.0,
+        matchups,
     ) -> tuple[CardPortability | None, float]:
         portability_score = 50.0
         if not (season_stat and play_types and advanced):
             return None, portability_score
 
-        all_matchups = (
-            self._db.query(PlayerMatchups)
-            .filter(
-                PlayerMatchups.player_id == self._player_id,
-                PlayerMatchups.season == self._season,
-            )
-            .all()
-        )
-        all_player_positions = {
-            p.nba_id: p.position
-            for p in self._db.query(Player.nba_id, Player.position).all()
-        }
+        all_matchups = matchups
+        all_player_positions = self._get_player_position_map()
 
         port_calc = PortabilityCalculator(
             season_stats=season_stat,
@@ -1260,43 +1344,18 @@ class PlayerCardService:
         )
 
     def _compute_opponent_tiers(
-        self, matchup_rows
+        self, all_matchups
     ) -> list[CardOpponentTierEntry]:
-        if not matchup_rows:
+        if not all_matchups:
             return []
 
-        all_player_matchups = (
-            self._db.query(PlayerMatchups)
-            .filter(
-                PlayerMatchups.player_id == self._player_id,
-                PlayerMatchups.season == self._season,
-            )
-            .all()
-        )
-
-        all_aio = {
-            row.player_id: row
-            for row in self._db.query(PlayerAllInOneMetrics)
-            .filter(PlayerAllInOneMetrics.season == self._season)
-            .all()
-        }
-        all_comp = {
-            row.player_id: row
-            for row in self._db.query(PlayerComputedAdvanced)
-            .filter(PlayerComputedAdvanced.season == self._season)
-            .all()
-        }
-        all_ss = {
-            row.player_id: row
-            for row in self._db.query(SeasonStats)
-            .filter(SeasonStats.season == self._season)
-            .all()
-        }
-
+        # Season-global tier assignment is cached (see _get_opponent_tier_map);
+        # only the per-player aggregation below runs on every request, over the
+        # already-loaded matchup list.
+        opponent_tiers = self._get_opponent_tier_map()
         tier_calc = OpponentTierCalculator()
-        opponent_tiers = tier_calc.assign_tiers(all_aio, all_comp, all_ss)
         tier_perf = tier_calc.performance_by_tier(
-            self._player_id, all_player_matchups, opponent_tiers
+            self._player_id, all_matchups, opponent_tiers
         )
 
         result: list[CardOpponentTierEntry] = []

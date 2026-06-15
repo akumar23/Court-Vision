@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from nba_api.stats.static import teams as nba_teams
 
+from app.core.season_type import SeasonType, normalise, to_nba_api_form
 from app.services import nba_data as _nd
 from app.services.nba.models import (
     LineupData,
@@ -21,11 +22,17 @@ logger = logging.getLogger(__name__)
 class LineupsMixin:
     """Lineup and on/off-court fetchers."""
 
-    def get_lineup_stats(self, season: str = "2024-25") -> list[dict]:
+    def get_lineup_stats(
+        self,
+        season: str = "2024-25",
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
+    ) -> list[dict]:
         """Get 5-man lineup stats for all teams.
 
         Args:
             season: NBA season string (e.g., "2024-25")
+            season_type: SeasonType or string ("regular_season"/"playoffs"
+                or NBA-API form "Regular Season"/"Playoffs").
 
         Returns:
             List of lineup stat dictionaries
@@ -34,21 +41,30 @@ class LineupsMixin:
             CircuitBreakerError: If circuit breaker is open
             RateLimitError: If rate limited after max retries
         """
-        cache_key = self._get_cache_key(CacheKeyPrefix.NBA_LINEUP_STATS, season)
+        st = normalise(season_type)
+        cache_key = self._get_cache_key(CacheKeyPrefix.NBA_LINEUP_STATS, season, st)
 
         # Check cache first (unless bypassed)
         if not self.bypass_cache:
             cached = _nd.redis_cache.get(cache_key)
             if cached is not None:
-                logger.info("Cache hit for lineup stats (season: %s)", season)
+                logger.info(
+                    "Cache hit for lineup stats (season: %s, season_type: %s)",
+                    season,
+                    st.value,
+                )
                 return cached
 
         logger.info(
-            "Cache miss for lineup stats (season: %s), fetching from API", season
+            "Cache miss for lineup stats (season: %s, season_type: %s),"
+            " fetching from API",
+            season,
+            st.value,
         )
         lineups = self._request_with_retry(
             _nd.LeagueDashLineups,
             season=season,
+            season_type_all_star=to_nba_api_form(st),
             per_mode_detailed="Totals",
             measure_type_detailed_defense="Base",
             group_quantity=5,  # 5-man lineups
@@ -60,13 +76,17 @@ class LineupsMixin:
         return result
 
     def get_on_off_stats_for_team(
-        self, team_id: int, season: str = "2024-25"
+        self,
+        team_id: int,
+        season: str = "2024-25",
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> tuple[list[dict], list[dict]]:
         """Get on/off stats for a single team.
 
         Args:
             team_id: NBA team ID
             season: NBA season string
+            season_type: SeasonType or string ("regular_season"/"playoffs").
 
         Returns:
             Tuple of (on_court_stats, off_court_stats)
@@ -75,6 +95,7 @@ class LineupsMixin:
             _nd.TeamPlayerOnOffSummary,
             team_id=team_id,
             season=season,
+            season_type_all_star=to_nba_api_form(normalise(season_type)),
             per_mode_detailed="PerGame",
             measure_type_detailed_defense="Base",
         )
@@ -84,7 +105,10 @@ class LineupsMixin:
         return on_court, off_court
 
     def get_on_off_shooting_for_team(
-        self, team_id: int, season: str = "2024-25"
+        self,
+        team_id: int,
+        season: str = "2024-25",
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> tuple[list[dict], list[dict]]:
         """Get team-shooting on/off splits for a single team.
 
@@ -106,6 +130,7 @@ class LineupsMixin:
             _nd.TeamPlayerOnOffSummary,
             team_id=team_id,
             season=season,
+            season_type_all_star=to_nba_api_form(normalise(season_type)),
             per_mode_detailed="PerGame",
             measure_type_detailed_defense="Shooting",
         )
@@ -118,6 +143,7 @@ class LineupsMixin:
         self,
         season: str = "2024-25",
         progress_callback: callable | None = None,
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> dict[int, PlayerOnOffData]:
         """Get on/off stats for all players across all teams.
 
@@ -127,17 +153,23 @@ class LineupsMixin:
         Args:
             season: NBA season string
             progress_callback: Optional callback(team_idx, total_teams, team_name)
+            season_type: SeasonType or string ("regular_season"/"playoffs").
 
         Returns:
             Dict keyed by player_id with PlayerOnOffData
         """
-        cache_key = self._get_cache_key(CacheKeyPrefix.NBA_ON_OFF_STATS, season)
+        st = normalise(season_type)
+        cache_key = self._get_cache_key(CacheKeyPrefix.NBA_ON_OFF_STATS, season, st)
 
         # Check cache first (unless bypassed)
         if not self.bypass_cache:
             cached = _nd.redis_cache.get(cache_key)
             if cached is not None:
-                logger.info("Cache hit for on/off stats (season: %s)", season)
+                logger.info(
+                    "Cache hit for on/off stats (season: %s, season_type: %s)",
+                    season,
+                    st.value,
+                )
                 # Convert cached dict back to PlayerOnOffData objects
                 return {
                     int(k): PlayerOnOffData(
@@ -164,7 +196,10 @@ class LineupsMixin:
                 }
 
         logger.info(
-            "Cache miss for on/off stats (season: %s), fetching from API", season
+            "Cache miss for on/off stats (season: %s, season_type: %s),"
+            " fetching from API",
+            season,
+            st.value,
         )
 
         all_teams = nba_teams.get_teams()
@@ -181,7 +216,9 @@ class LineupsMixin:
             logger.info("Fetching on/off stats for %s (%d/%d)", team_abbr, idx + 1, len(all_teams))
 
             try:
-                on_court, off_court = self.get_on_off_stats_for_team(team_id, season)
+                on_court, off_court = self.get_on_off_stats_for_team(
+                    team_id, season, season_type=st
+                )
 
                 # Create lookup for off-court data
                 off_court_by_player = {p["VS_PLAYER_ID"]: p for p in off_court}
@@ -261,6 +298,7 @@ class LineupsMixin:
         self,
         season: str = "2024-25",
         progress_callback: callable | None = None,
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
     ) -> dict[int, PlayerOnOffShootingData]:
         """Get team-shooting on/off splits for every player across all teams.
 
@@ -275,13 +313,18 @@ class LineupsMixin:
         Returns:
             Dict keyed by player_id with :class:`PlayerOnOffShootingData`.
         """
-        cache_key = self._get_cache_key(CacheKeyPrefix.NBA_ON_OFF_SHOOTING, season)
+        st = normalise(season_type)
+        cache_key = self._get_cache_key(
+            CacheKeyPrefix.NBA_ON_OFF_SHOOTING, season, st
+        )
 
         if not self.bypass_cache:
             cached = _nd.redis_cache.get(cache_key)
             if cached is not None:
                 logger.info(
-                    "Cache hit for on/off shooting (season: %s)", season
+                    "Cache hit for on/off shooting (season: %s, season_type: %s)",
+                    season,
+                    st.value,
                 )
                 return {
                     int(k): _on_off_shooting_from_cache(v)
@@ -289,7 +332,10 @@ class LineupsMixin:
                 }
 
         logger.info(
-            "Cache miss for on/off shooting (season: %s), fetching from API", season
+            "Cache miss for on/off shooting (season: %s, season_type: %s),"
+            " fetching from API",
+            season,
+            st.value,
         )
 
         all_teams = nba_teams.get_teams()
@@ -312,7 +358,7 @@ class LineupsMixin:
 
             try:
                 on_court, off_court = self.get_on_off_shooting_for_team(
-                    team_id, season
+                    team_id, season, season_type=st
                 )
                 off_by_pid = {p["VS_PLAYER_ID"]: p for p in off_court}
 
@@ -342,16 +388,21 @@ class LineupsMixin:
 
         return combined
 
-    def fetch_lineup_data(self, season: str = "2024-25") -> list[LineupData]:
+    def fetch_lineup_data(
+        self,
+        season: str = "2024-25",
+        season_type: SeasonType | str = SeasonType.REGULAR_SEASON,
+    ) -> list[LineupData]:
         """Fetch and parse lineup data into LineupData objects.
 
         Args:
             season: NBA season string
+            season_type: SeasonType or string ("regular_season"/"playoffs").
 
         Returns:
             List of LineupData objects
         """
-        raw_lineups = self.get_lineup_stats(season)
+        raw_lineups = self.get_lineup_stats(season, season_type=season_type)
         lineups: list[LineupData] = []
 
         for lineup in raw_lineups:

@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import type { CortexPlayer } from '@/data/cortexTypes'
 import { api } from '@/lib/api'
+import { useSeasonType } from '@/context/SeasonTypeContext'
 import { mapApiToPlayer } from '@/lib/playerMapper'
 import OverviewTab from '@/components/cortex/OverviewTab'
 import OffenseTab from '@/components/cortex/OffenseTab'
@@ -115,6 +116,7 @@ export default function PlayerCardPage() {
   const decoded = selectedValue ? decodeOption(selectedValue) : null
   const playerId = decoded?.id
   const season = decoded?.season
+  const { seasonType } = useSeasonType()
 
   const {
     data: cardApiData,
@@ -123,8 +125,8 @@ export default function PlayerCardPage() {
     error: cardErrorObj,
     refetch: refetchCard,
   } = useQuery({
-    queryKey: ['player-card', playerId, season],
-    queryFn: () => api.players.card(playerId as number, season),
+    queryKey: ['player-card', playerId, season, seasonType],
+    queryFn: () => api.players.card(playerId as number, season, seasonType),
     enabled: !!playerId && !!season,
   })
 

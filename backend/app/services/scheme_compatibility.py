@@ -180,13 +180,15 @@ class SchemeCompatibilityCalculator:
 
         spot_up_pctile = self._pctile("spot_up_ppp_percentile")
 
-        # Estimate turnover percentage from ast_to ratio
-        # tov_pct ~ 100 / ast_to when ast_to > 0 (rough inverse proxy)
-        if ast_to > 0:
-            tov_pct_est = min(100.0 / ast_to, 30.0)
-        else:
-            tov_pct_est = 30.0
-        low_tov_bonus = max(0.0, min(100.0, (20.0 - tov_pct_est) / 10.0 * 100.0))
+        # Ball security from the team turnover rate while the player is on the
+        # floor (NBA TM_TOV_PCT, stored as a percentage). Lower is better.
+        # League average is ~13-14%; elite ball-security teams sit near 11-12%,
+        # sloppy ones 16%+. This replaces an earlier ``100 / ast_to`` proxy that
+        # has no basis as a turnover rate (a 4:1 passer mapped to a fictional
+        # 25% "turnover rate") and double-counted the ast_to signal already
+        # weighted above.
+        tm_tov_pct = safe_float(getattr(self._adv, "tm_tov_pct", None), default=14.0)
+        low_tov_bonus = 100.0 - normalize_to_0_100(tm_tov_pct, 11.0, 17.0)
 
         score = (
             0.30 * versatility_bonus

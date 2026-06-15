@@ -25,6 +25,7 @@ from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.core.season import get_current_season
+from app.core.season_type import SeasonType, season_type_query
 from app.db.session import get_db
 from app.models import (
     GameStats,
@@ -50,6 +51,11 @@ router = APIRouter()
 _PLAYER_DETAIL_TTL = 60
 # ``/available`` data only changes on the nightly refresh; 5 min is safe.
 _AVAILABLE_TTL = 300
+# The player card is by far the heaviest endpoint (dozens of queries plus
+# composite computation per request) and its inputs only change on the nightly
+# refresh, so caching it absorbs dashboard bursts on popular players. The cache
+# key includes ``season`` and ``season_type`` via the request key builder.
+_PLAYER_CARD_TTL = 300
 
 
 @router.get("/seasons", response_model=list[str])
@@ -71,6 +77,7 @@ async def get_players(
     team: str | None = Query(default=None),
     limit: int = Query(default=100, le=500),
     offset: int = Query(default=0),
+    season_type: SeasonType = season_type_query(),  # noqa: B008 — FastAPI query factory
     db: Session = Depends(get_db),
 ):
     """Get all players with their current metrics."""
@@ -300,6 +307,7 @@ async def search_players(
 async def get_player(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get a single player with detailed stats."""
@@ -347,10 +355,19 @@ async def get_player(
 async def get_player_games(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
-    """Get all game logs for a player in a given season, ordered by date descending."""
+    """Get all game logs for a player in a given season, ordered by date descending.
+
+    Note: ``season_type`` is accepted on the wire and propagated to the
+    response shape, but ``game_stats`` rows are not yet tagged with a
+    season type. Until the ingestion pipeline backfills that column, this
+    endpoint returns the same rows for both ``regular_season`` and
+    ``playoffs``.
+    """
     season = season or get_current_season()
+    _ = season_type  # tracked for forward-compat; see docstring.
     player = db.query(Player).filter(Player.id == player_id).first()
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
@@ -393,12 +410,22 @@ async def get_player_games(
 
 
 @router.get("/{player_id}/card", response_model=PlayerCardData)
+@cache(expire=_PLAYER_CARD_TTL)
 async def get_player_card(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
-    """Get comprehensive aggregated data for the player card page."""
+    """Get comprehensive aggregated data for the player card page.
+
+    ``season_type`` is currently accepted but not yet used for filtering —
+    the underlying season/computed/advanced tables haven't been split yet.
+    The param is wired so the frontend can plumb a global toggle through
+    today; it lights up automatically once the schema migration + playoff
+    ingestion lands.
+    """
     season = season or get_current_season()
+    _ = season_type  # accepted on the wire, see docstring.
     service = PlayerCardService(db=db, player_id=player_id, season=season)
     return service.build()

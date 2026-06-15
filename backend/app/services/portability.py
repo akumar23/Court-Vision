@@ -31,8 +31,14 @@ SCHEME_FLEXIBILITY_WEIGHT = 0.25
 SWITCHABILITY_WEIGHT = 0.25
 LOW_DEPENDENCY_WEIGHT = 0.20
 
+# Self-created PPP shrinkage: SELF_CREATED_PRIOR_POSS is the equivalent-prior
+# possession count (the half-weight point — at this volume the score is an
+# equal blend of measured efficiency and the prior), and SELF_CREATED_PRIOR_SCORE
+# is the neutral low-volume default the score regresses toward.
+SELF_CREATED_PRIOR_POSS = 50
+SELF_CREATED_PRIOR_SCORE = 40.0
+
 # Minimum thresholds
-MIN_SELF_CREATED_POSS = 50
 MIN_MATCHUP_POSS = 10
 MIN_MATCHUP_FGA_PER_BUCKET = 20
 MIN_LINEUP_MINUTES = 20
@@ -194,7 +200,14 @@ class PortabilityCalculator:
         return self._pctile(pct_unassisted, "pct_unassisted")
 
     def _self_created_ppp_score(self) -> float:
-        """Score based on efficiency on self-created possessions."""
+        """Score based on efficiency on self-created possessions.
+
+        Small samples are regressed toward a neutral low-volume prior with
+        Bayesian shrinkage rather than hard-capped, so the score is continuous
+        in possession volume. The old code returned a flat 40.0 below 50
+        possessions, which created a cliff: a 49-poss elite isolator and a
+        50-poss inefficient one could jump ~40 points across the boundary.
+        """
         iso_poss = safe_float(self.pt.isolation_poss) if self.pt else 0
         pnr_poss = safe_float(self.pt.pnr_ball_handler_poss) if self.pt else 0
         iso_pts = safe_float(self.pt.isolation_pts) if self.pt else 0
@@ -203,12 +216,16 @@ class PortabilityCalculator:
         total_poss = iso_poss + pnr_poss
         total_pts = iso_pts + pnr_pts
 
-        if total_poss < MIN_SELF_CREATED_POSS:
-            return 40.0  # Cap for low volume
+        if total_poss <= 0:
+            return SELF_CREATED_PRIOR_SCORE
 
         ppp = safe_div(total_pts, total_poss)
         # League avg self-created PPP ~0.85-0.90, elite 1.00+
-        return normalize_to_0_100(ppp, min_val=0.70, max_val=1.10)
+        raw_score = normalize_to_0_100(ppp, min_val=0.70, max_val=1.10)
+
+        # Shrink toward the prior; weight -> 1 as volume grows past the prior.
+        weight = total_poss / (total_poss + SELF_CREATED_PRIOR_POSS)
+        return weight * raw_score + (1.0 - weight) * SELF_CREATED_PRIOR_SCORE
 
     def _gravity_score(self) -> float:
         """Off-ball-first gravity from the canonical compute_gravity().

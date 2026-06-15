@@ -4,6 +4,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.season import get_current_season
+from app.core.season_type import SeasonType, season_type_query
 from app.db.session import get_db
 from app.models import Player, SeasonStats
 from app.schemas.leaderboard import SeasonsList
@@ -41,10 +42,12 @@ def _build_player_list(player: Player, stats: SeasonStats) -> PlayerList:
 async def get_offensive_leaderboard(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get players ranked by offensive metric."""
     season = season or get_current_season()
+    _ = season_type  # accepted on the wire; DB filter pending the schema split.
     results = (
         db.query(Player, SeasonStats)
         .join(SeasonStats, Player.id == SeasonStats.player_id)
@@ -63,10 +66,12 @@ async def get_offensive_leaderboard(
 async def get_defensive_leaderboard(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get players ranked by defensive metric."""
     season = season or get_current_season()
+    _ = season_type
     results = (
         db.query(Player, SeasonStats)
         .join(SeasonStats, Player.id == SeasonStats.player_id)
@@ -86,10 +91,12 @@ async def get_per_game_leaderboard(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
     sort_by: str = Query(default="ppg"),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get players ranked by per-game stats (ppg, rpg, apg, mpg, spg, bpg)."""
     season = season or get_current_season()
+    _ = season_type
 
     def per_game(total, gp):
         return round(total / gp, 1) if total and gp else None
@@ -129,6 +136,7 @@ async def get_per_game_leaderboard(
 async def get_overall_leaderboard(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get players ranked by composite (weighted z-score across 5 categories).
@@ -137,6 +145,7 @@ async def get_overall_leaderboard(
     ``app.services.composite_leaderboard`` for weights and stat definitions.
     """
     season = season or get_current_season()
+    _ = season_type
     ranked = compute_composite_rankings(db, season, limit=limit)
     return [
         PlayerList(

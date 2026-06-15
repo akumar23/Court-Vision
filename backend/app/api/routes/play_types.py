@@ -7,6 +7,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.season import get_current_season
+from app.core.season_type import SeasonType, season_type_query
 from app.db.session import get_db
 from app.models import Player, SeasonPlayTypeStats
 from app.schemas.play_type import (
@@ -91,6 +92,7 @@ async def get_play_type_leaderboard(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
     min_poss: int = Query(default=MIN_POSS_DEFAULT, description="Minimum possessions required"),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get players ranked by a specific play type stat.
@@ -107,6 +109,7 @@ async def get_play_type_leaderboard(
         PlayTypeLeaderboardResponse with entries sorted by the specified stat
     """
     season = season or get_current_season()
+    _ = season_type
     poss_col = getattr(SeasonPlayTypeStats, f"{play_type}_poss")
     sort_col_name = f"{play_type}_{sort_by}" if sort_by != "possessions" else f"{play_type}_poss"
 
@@ -158,6 +161,7 @@ async def get_all_players_play_types(
     season: str | None = Query(default=None),
     limit: int = Query(default=50, le=100),
     offset: int = Query(default=0),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get play type stats for all players.
@@ -172,6 +176,7 @@ async def get_all_players_play_types(
         List of PlayerPlayTypeStats for all players
     """
     season = season or get_current_season()
+    _ = season_type
     results = (
         db.query(Player, SeasonPlayTypeStats)
         .join(SeasonPlayTypeStats, Player.id == SeasonPlayTypeStats.player_id)
@@ -209,6 +214,7 @@ async def get_all_players_play_types(
 async def get_player_play_types(
     player_id: int,
     season: str | None = Query(default=None),
+    season_type: SeasonType = season_type_query(),  # noqa: B008
     db: Session = Depends(get_db),
 ):
     """Get detailed play type stats for a specific player.
@@ -225,6 +231,7 @@ async def get_player_play_types(
         HTTPException: If player or stats not found
     """
     season = season or get_current_season()
+    _ = season_type
     player = db.query(Player).filter(Player.id == player_id).first()
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")

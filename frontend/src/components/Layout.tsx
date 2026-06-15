@@ -2,6 +2,7 @@ import { NavLink, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { useSeason } from '@/context/SeasonContext'
+import { useSeasonType, SEASON_TYPE_LABELS, type SeasonType } from '@/context/SeasonTypeContext'
 import { cn } from '@/lib/utils'
 
 interface LayoutProps {
@@ -16,6 +17,50 @@ const NAV_ITEMS: { to: string; label: string }[] = [
   { to: '/league-leaders', label: 'League Leaders' },
   { to: '/player-card', label: 'Player Card' },
 ]
+
+const SEASON_TYPE_OPTIONS: SeasonType[] = ['regular_season', 'playoffs']
+
+function SeasonTypeToggle({
+  className,
+  buttonClassName,
+}: {
+  className?: string
+  buttonClassName?: string
+}) {
+  const { seasonType, setSeasonType } = useSeasonType()
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Season type"
+      className={cn(
+        'inline-flex items-center rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden',
+        className,
+      )}
+    >
+      {SEASON_TYPE_OPTIONS.map((opt) => {
+        const active = seasonType === opt
+        return (
+          <button
+            key={opt}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => setSeasonType(opt)}
+            className={cn(
+              'text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-inset',
+              buttonClassName,
+              active
+                ? 'bg-primary-600 text-white dark:bg-primary-500'
+                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700',
+            )}
+          >
+            {SEASON_TYPE_LABELS[opt]}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
 export default function Layout({ children }: LayoutProps) {
   const { season, setSeason, availableSeasons } = useSeason()
@@ -109,6 +154,7 @@ export default function Layout({ children }: LayoutProps) {
                   </select>
                 </>
               )}
+              <SeasonTypeToggle buttonClassName="px-3 py-1.5" />
               <button
                 type="button"
                 onClick={toggleDark}
@@ -165,34 +211,37 @@ export default function Layout({ children }: LayoutProps) {
                 ))}
               </div>
               {/* Drawer footer: season + theme toggle stay reachable on mobile. */}
-              <div className="flex items-center gap-2 px-4 pt-3 border-t border-gray-200 dark:border-gray-700">
-                {availableSeasons.length > 0 && (
-                  <>
-                    <label htmlFor="layout-season-select-mobile" className="sr-only">
-                      Season
-                    </label>
-                    <select
-                      id="layout-season-select-mobile"
-                      value={season}
-                      onChange={(e) => setSeason(e.target.value)}
-                      className="flex-1 text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-2 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                    >
-                      {availableSeasons.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={toggleDark}
-                  aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-                  className="px-3 py-2 rounded-md text-sm bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                >
-                  {dark ? 'Light' : 'Dark'}
-                </button>
+              <div className="flex flex-col gap-2 px-4 pt-3 border-t border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-2">
+                  {availableSeasons.length > 0 && (
+                    <>
+                      <label htmlFor="layout-season-select-mobile" className="sr-only">
+                        Season
+                      </label>
+                      <select
+                        id="layout-season-select-mobile"
+                        value={season}
+                        onChange={(e) => setSeason(e.target.value)}
+                        className="flex-1 text-sm border border-gray-300 dark:border-gray-600 rounded-md px-2 py-2 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                      >
+                        {availableSeasons.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={toggleDark}
+                    aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
+                    className="px-3 py-2 rounded-md text-sm bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+                  >
+                    {dark ? 'Light' : 'Dark'}
+                  </button>
+                </div>
+                <SeasonTypeToggle className="w-full" buttonClassName="flex-1 px-3 py-2" />
               </div>
             </div>
           )}
