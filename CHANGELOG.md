@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-06-16
+- **Regular Season vs Playoffs season type** (`38a48fb`)
+  - added a `SeasonType` core enum and `?season_type=` query param across the advanced/computed stats, impact, leaderboards, play types, and players routes (defaults to Regular Season); threaded through the NBA service layer and Redis cache keys
+  - added a navbar Regular Season / Playoffs toggle via `SeasonTypeContext`, propagated through the API client and React Query hooks
+  - note: routes are wired ahead of playoff-data ingestion, so both values currently return Regular Season rows
+- **advanced-stat calculator corrections** (`38a48fb`)
+  - championship: fixed an inverted usage → playoff true-shooting-drop mapping
+  - impact: neutralized the minutes-derived opponent-quality factor until real matchup data exists
+  - win shares: estimate possessions from team pace instead of a flat league rate
+  - portability: Bayesian shrinkage for low-volume self-created scoring (removes the 50-possession cliff)
+  - scheme compatibility: derive the ball-security bonus from on-court team TOV%
+- **player card service refactor** (`38a48fb`)
+  - load matchups once, cache position/opponent-tier maps in Redis, and compute defensive rank via a `COUNT` of better-qualifying players; cache the `/card` response
+- **chore**: gitignore `backend/.cache/` and `backend/.local/` to stop committing the pip cache and locally installed packages
+
 ## 2026-04-03
 - **player card page with live data** (`956084b`, `7d507ff`)
   - added `GET /players/{player_id}/card` backend endpoint serving real stats from the database
