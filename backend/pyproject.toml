@@ -25,11 +25,15 @@ dependencies = [
     # `redis` package at runtime, so we install fastapi-cache2 without the extra
     # and let our own `redis` pin satisfy the backend.
     "fastapi-cache2>=0.2.2,<0.3",
+    # fastapi-cache2's coder.py imports a symbol from starlette.templating for
+    # typing only, but starlette now raises ImportError on that module unless
+    # jinja2 is installed, even though we never render templates.
+    "jinja2>=3.1.0",
     # Observability: Sentry for error reporting (optional at runtime — skipped
     # when SENTRY_DSN is unset), Prometheus metrics endpoint, structlog for
     # JSON-formatted logs with per-request / per-task context.
     "sentry-sdk[fastapi,celery,sqlalchemy,redis]>=2.0,<3.0",
-    "prometheus-fastapi-instrumentator>=7.0,<8.0",
+    "prometheus-fastapi-instrumentator>=8.0,<9.0",
     "structlog>=24.1,<26.0",
 ]
 
