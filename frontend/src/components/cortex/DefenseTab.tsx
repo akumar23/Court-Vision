@@ -35,10 +35,10 @@ export default function DefenseTab({ player }: { player: CortexPlayer }) {
       <SectionHeader title="Defensive Overview" tag="IMPACT" />
       <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-7 gap-2">
         <StatBox label="D-RAPM" value={o.dRapm.toFixed(1)} subtitle={`Rank #${o.rank}`} />
-        <StatBox label="Contest Rate" value={`${o.contestRate.toFixed(1)}%`} />
+        <StatBox label="Contest Rate" value={o.contestRate.toFixed(1)} subtitle="per 36" />
         <StatBox label="DFG% Diff" value={`${o.dfgPctDiff > 0 ? '+' : ''}${o.dfgPctDiff.toFixed(1)}%`} />
-        <StatBox label="STL Rate" value={`${o.stlRate.toFixed(1)}%`} />
-        <StatBox label="BLK Rate" value={`${o.blkRate.toFixed(1)}%`} />
+        <StatBox label="STL Rate" value={o.stlRate.toFixed(1)} subtitle="per 36" />
+        <StatBox label="BLK Rate" value={o.blkRate.toFixed(1)} subtitle="per 36" />
         <StatBox label="Deflections" value={o.deflections.toFixed(1)} subtitle="per game" />
         <StatBox label="DEF Rank" value={`#${o.rank}`} />
       </div>

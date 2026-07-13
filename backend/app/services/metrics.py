@@ -94,3 +94,46 @@ class MetricsCalculator:
         )
 
         return (raw_metric * volume_factor).quantize(Decimal("0.01"))
+
+
+def apply_metric_percentiles_and_overall(stats: list) -> int:
+    """Assign tie-aware off/def percentiles and a scale-normalized overall.
+
+    Overall blends *percentiles* (not raw metrics) so offense and defense are
+    on a comparable 0-100 scale. Without this, defensive raw scores dominate
+    because contest rates sit on a much larger absolute scale than per-touch
+    offense.
+
+    Only players with a positive offensive or defensive metric are ranked;
+    others keep null percentiles and a zero overall.
+
+    Returns:
+        Number of players that received percentile assignments.
+    """
+    from app.services.metrics_utils import assign_percentiles, to_decimal
+
+    eligible = [
+        s
+        for s in stats
+        if (s.offensive_metric or 0) > 0 or (s.defensive_metric or 0) > 0
+    ]
+    if not eligible:
+        return 0
+
+    off_pcts = assign_percentiles(
+        [float(s.offensive_metric or 0) for s in eligible],
+        higher_is_better=True,
+    )
+    def_pcts = assign_percentiles(
+        [float(s.defensive_metric or 0) for s in eligible],
+        higher_is_better=True,
+    )
+
+    for s, off_p, def_p in zip(eligible, off_pcts, def_pcts, strict=True):
+        s.offensive_percentile = off_p
+        s.defensive_percentile = def_p
+        o = off_p if off_p is not None else 50
+        d = def_p if def_p is not None else 50
+        s.overall_metric = to_decimal(0.6 * o + 0.4 * d)
+
+    return len(eligible)

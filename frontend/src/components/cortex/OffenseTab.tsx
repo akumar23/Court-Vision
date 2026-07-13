@@ -30,7 +30,7 @@ export default function OffenseTab({ player }: { player: CortexPlayer }) {
               <th className="text-right px-4 py-3">Freq %</th>
               <th className="text-left px-4 py-3 w-24">Dist</th>
               <th className="text-right px-4 py-3">PPP</th>
-              <th className="text-right px-4 py-3">eFG%</th>
+              <th className="text-right px-4 py-3">FG%</th>
               <th className="text-right px-4 py-3">Rank</th>
             </tr>
           </thead>
@@ -41,7 +41,7 @@ export default function OffenseTab({ player }: { player: CortexPlayer }) {
                 <td className="px-4 py-2.5 text-right font-mono text-gray-700">{pt.freq.toFixed(1)}%</td>
                 <td className="px-4 py-2.5">
                   <div className="w-full bg-gray-100 rounded-full h-1.5">
-                    <div className="bg-primary-600 h-1.5 rounded-full" style={{ width: `${Math.min(pt.freq * 3, 100)}%` }} />
+                    <div className="bg-primary-600 h-1.5 rounded-full" style={{ width: `${Math.min(pt.freq, 100)}%` }} />
                   </div>
                 </td>
                 <td className={`px-4 py-2.5 text-right font-mono font-bold ${pppColor(pt.ppp)}`}>{pt.ppp.toFixed(2)}</td>

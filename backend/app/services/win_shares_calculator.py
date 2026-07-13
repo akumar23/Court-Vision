@@ -162,7 +162,7 @@ class WinSharesCalculator:
             marginal_pts_per_win: Points needed per marginal win.
 
         Returns:
-            Offensive Win Shares (floored at 0).
+            Offensive Win Shares (may be negative for inefficient players).
         """
         if marginal_pts_per_win == 0:
             return Decimal("0")
@@ -170,11 +170,8 @@ class WinSharesCalculator:
         player_ppp = off_rating / Decimal("100")
         marginal_offense = (player_ppp - MARGINAL_OFFENSE_FACTOR * self.league_ppp) * player_possessions
 
-        ows = marginal_offense / marginal_pts_per_win
-
-        # OWS can be negative for very inefficient players; floor at 0
-        # per Basketball Reference convention
-        return max(Decimal("0"), ows)
+        # Basketball Reference allows negative OWS for inefficient players.
+        return marginal_offense / marginal_pts_per_win
 
     def _calculate_dws(
         self,
@@ -197,7 +194,7 @@ class WinSharesCalculator:
             marginal_pts_per_win: Points needed per marginal win.
 
         Returns:
-            Defensive Win Shares (floored at 0).
+            Defensive Win Shares (may be negative for poor defenders).
         """
         if marginal_pts_per_win == 0 or team_minutes == 0:
             return Decimal("0")
@@ -210,10 +207,8 @@ class WinSharesCalculator:
             * (MARGINAL_DEFENSE_FACTOR * self.league_ppp - player_dpp)
         )
 
-        dws = marginal_defense / marginal_pts_per_win
-
-        # DWS can be negative for poor defenders; floor at 0
-        return max(Decimal("0"), dws)
+        # Basketball Reference allows negative DWS for poor defenders.
+        return marginal_defense / marginal_pts_per_win
 
     def calculate(self, player: WinSharesInput) -> WinSharesResult | None:
         """Calculate Win Shares for a single player.

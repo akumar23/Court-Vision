@@ -43,7 +43,13 @@ from app.services.rate_limiter import (
     nba_api_circuit_breaker,
 )
 from app.services.redis_cache import redis_cache
-from scripts.shared import create_tables, safe_decimal, safe_int, setup_logging
+from scripts.shared import (
+    create_tables,
+    prefer_season_total_rows,
+    safe_decimal,
+    safe_int,
+    setup_logging,
+)
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -92,7 +98,7 @@ def fetch_and_store_shooting_tracking(
     print("\nStep 1: Fetching catch-and-shoot stats...")
     try:
         catch_shoot_data = service.get_catch_shoot_stats(season)
-        catch_shoot_by_player = {p["PLAYER_ID"]: p for p in catch_shoot_data}
+        catch_shoot_by_player = prefer_season_total_rows(catch_shoot_data)
         print(f"  - Fetched catch-shoot stats for {len(catch_shoot_by_player)} players")
         logger.info("Fetched catch-shoot stats for %d players", len(catch_shoot_by_player))
     except (CircuitBreakerError, RateLimitError) as e:
@@ -104,7 +110,7 @@ def fetch_and_store_shooting_tracking(
     print("\nStep 2: Fetching pull-up stats...")
     try:
         pullup_data = service.get_pullup_stats(season)
-        pullup_by_player = {p["PLAYER_ID"]: p for p in pullup_data}
+        pullup_by_player = prefer_season_total_rows(pullup_data)
         print(f"  - Fetched pull-up stats for {len(pullup_by_player)} players")
         logger.info("Fetched pull-up stats for %d players", len(pullup_by_player))
     except (CircuitBreakerError, RateLimitError) as e:
@@ -116,7 +122,7 @@ def fetch_and_store_shooting_tracking(
     print("\nStep 3: Fetching drive stats...")
     try:
         drive_data = service.get_drive_stats(season)
-        drive_by_player = {p["PLAYER_ID"]: p for p in drive_data}
+        drive_by_player = prefer_season_total_rows(drive_data)
         print(f"  - Fetched drive stats for {len(drive_by_player)} players")
         logger.info("Fetched drive stats for %d players", len(drive_by_player))
     except (CircuitBreakerError, RateLimitError) as e:
@@ -301,7 +307,7 @@ def compute_and_store_metrics(
     print("\nStep 2: Fetching per-100 possession stats...")
     try:
         per100_data = service.get_per100_stats(season)
-        per100_by_player_id = {p["PLAYER_ID"]: p for p in per100_data}
+        per100_by_player_id = prefer_season_total_rows(per100_data)
         print(f"  - Fetched per-100 stats for {len(per100_by_player_id)} players")
     except (CircuitBreakerError, RateLimitError) as e:
         print(f"  [ERROR] Failed to fetch per-100 stats: {e}")
@@ -459,7 +465,7 @@ def compute_and_store_metrics(
                 trb=ss.total_rebounds or 0,
                 stl=ss.total_steals or 0,
                 blk=ss.total_blocks or 0,
-                pf=0,  # PF not tracked in season_stats; set to 0
+                pf=ss.total_personal_fouls or 0,
                 pts=ss.total_points or 0,
             )
         )
@@ -537,8 +543,14 @@ def compute_and_store_metrics(
         team_pace = Decimal(str(team_adv.get("PACE", 100) or 100))
         team_gp = team_base.get("GP", 0) or 0
 
-        # Estimate team defensive possessions
-        team_def_poss = team_pace * Decimal(team_gp)
+        # Team defensive possessions ≈ pace × (team_minutes / 48).
+        # Pace is possessions per 48 team minutes; using pace × GP alone
+        # understates possessions by ~5× (one player vs five on the floor).
+        team_def_poss = (
+            team_pace * team_minutes / Decimal("48")
+            if team_minutes > 0
+            else team_pace * Decimal(team_gp) * Decimal("5")
+        )
 
         ws_players.append(
             WinSharesInput(

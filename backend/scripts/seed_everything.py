@@ -43,15 +43,15 @@ PHASES = [
         "earliest": "2013-14",
     },
     {
-        "key": "phase2",
-        "label": "Phase 2: Computed Advanced (PER, BPM, WS)",
-        "module": "scripts.fetch_phase2_data",
+        "key": "advanced",
+        "label": "Phase 2: Advanced Stats + Shot Zones + Clutch + Defense",
+        "module": "scripts.fetch_advanced_data",
         "earliest": "2013-14",
     },
     {
-        "key": "advanced",
-        "label": "Phase 3: Advanced Stats + Shot Zones + Clutch + Defense",
-        "module": "scripts.fetch_advanced_data",
+        "key": "phase2",
+        "label": "Phase 3: Computed Advanced (PER, BPM, WS)",
+        "module": "scripts.fetch_phase2_data",
         "earliest": "2013-14",
     },
     {
