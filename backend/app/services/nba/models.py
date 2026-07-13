@@ -234,6 +234,5 @@ class PlayerTrackingData:
     ftm: int
     fta: int
     minutes: Decimal
-    games_played: int
-    rebounds: int
     plus_minus: int
+    personal_fouls: int = 0

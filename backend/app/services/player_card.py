@@ -527,23 +527,37 @@ class PlayerCardService:
             return {int(pid): tier for pid, tier in cached.items()}
 
         all_aio = {
-            row.player_id: row
-            for row in self._db.query(PlayerAllInOneMetrics)
-            .filter(PlayerAllInOneMetrics.season == self._season)
-            .all()
+            player.nba_id: row
+            for row, player in (
+                self._db.query(PlayerAllInOneMetrics, Player)
+                .join(Player, Player.id == PlayerAllInOneMetrics.player_id)
+                .filter(PlayerAllInOneMetrics.season == self._season)
+                .all()
+            )
+            if player.nba_id is not None
         }
         all_comp = {
-            row.player_id: row
-            for row in self._db.query(PlayerComputedAdvanced)
-            .filter(PlayerComputedAdvanced.season == self._season)
-            .all()
+            player.nba_id: row
+            for row, player in (
+                self._db.query(PlayerComputedAdvanced, Player)
+                .join(Player, Player.id == PlayerComputedAdvanced.player_id)
+                .filter(PlayerComputedAdvanced.season == self._season)
+                .all()
+            )
+            if player.nba_id is not None
         }
         all_ss = {
-            row.player_id: row
-            for row in self._db.query(SeasonStats)
-            .filter(SeasonStats.season == self._season)
-            .all()
+            player.nba_id: row
+            for row, player in (
+                self._db.query(SeasonStats, Player)
+                .join(Player, Player.id == SeasonStats.player_id)
+                .filter(SeasonStats.season == self._season)
+                .all()
+            )
+            if player.nba_id is not None
         }
+        # Keys are NBA player IDs so performance_by_tier can look up
+        # matchups.off_player_nba_id correctly.
         tier_map = OpponentTierCalculator().assign_tiers(all_aio, all_comp, all_ss)
         redis_cache.set(cache_key, tier_map, ttl=self._SEASON_LOOKUP_TTL)
         return tier_map
@@ -1317,17 +1331,23 @@ class PlayerCardService:
         league_pace = safe_float(advanced.pace) if advanced else 100.0
 
         luck_calc = LuckAdjustedCalculator()
-        team_stats_dict = {
-            "pts_for": team_pts / team_gp * 100,
-            "pts_against": team_pts / team_gp * 100,
-            "games": team_gp,
-        }
-
         on_ortg = safe_float(on_off.on_court_off_rating)
         on_drtg = safe_float(on_off.on_court_def_rating)
-        if on_ortg > 0 and on_drtg > 0:
-            team_stats_dict["pts_for"] = on_ortg
-            team_stats_dict["pts_against"] = on_drtg
+        adv_drtg = (
+            safe_float(getattr(advanced, "def_rating", None))
+            if advanced
+            else 0.0
+        )
+        # Never clone pts_for into pts_against — that forced a 0.500 Pythagorean.
+        team_stats_dict = {
+            "pts_for": on_ortg if on_ortg > 0 else team_pts / team_gp * 100,
+            "pts_against": (
+                on_drtg
+                if on_drtg > 0
+                else (adv_drtg if adv_drtg > 0 else 110.0)
+            ),
+            "games": team_gp,
+        }
 
         luck_result = luck_calc.calculate_all(
             on_off=on_off,

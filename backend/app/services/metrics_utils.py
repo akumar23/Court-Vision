@@ -16,11 +16,56 @@ def normalize_to_0_100(value: float, min_val: float, max_val: float) -> float:
 
 
 def percentile_rank(value: float, all_values: list[float]) -> float:
-    """Compute the percentile rank (0-100) of a value within a distribution."""
+    """Compute the percentile rank (0-100) of a value within a distribution.
+
+    Uses average ranks for ties so equal values receive the same percentile.
+    """
     if not all_values:
         return 50.0
+    scores = assign_percentiles([float(v) for v in all_values], higher_is_better=True)
+    matches = [
+        float(score)
+        for v, score in zip(all_values, scores, strict=False)
+        if v == value and score is not None
+    ]
+    if matches:
+        return matches[0]
     below = sum(1 for v in all_values if v < value)
     return (below / len(all_values)) * 100
+
+
+def assign_percentiles(
+    values: list[float | None],
+    higher_is_better: bool = True,
+) -> list[int | None]:
+    """Assign tie-aware percentiles (0-100) to a parallel list of values.
+
+    ``None`` inputs remain ``None``. When ``higher_is_better`` is False, lower
+    raw values receive higher percentiles (e.g. defensive rating).
+    """
+    result: list[int | None] = [None] * len(values)
+    present = [(i, float(v)) for i, v in enumerate(values) if v is not None]
+    if not present:
+        return result
+
+    # Sort ascending on a signed key so "better" values end up with higher ranks.
+    signed = [(i, v if higher_is_better else -v) for i, v in present]
+    sorted_items = sorted(signed, key=lambda item: item[1])
+    n = len(sorted_items)
+
+    i = 0
+    while i < n:
+        j = i
+        while j < n and sorted_items[j][1] == sorted_items[i][1]:
+            j += 1
+        avg_rank = (i + j + 1) / 2  # 1-based average rank for the tie group
+        for k in range(i, j):
+            orig_idx = sorted_items[k][0]
+            pct = (avg_rank - 0.5) / n * 100
+            result[orig_idx] = max(0, min(100, int(round(pct))))
+        i = j
+
+    return result
 
 
 def safe_float(value, default: float = 0.0) -> float:

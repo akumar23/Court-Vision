@@ -6,11 +6,15 @@ const n = (v: string | number | null | undefined): number => Number(v ?? 0)
 
 function mapPlayType(pt: ApiCardPlayType | null | undefined): { freq: number; ppp: number; rank: number; efg: number } {
   if (!pt) return { freq: 0, ppp: 0, rank: 0, efg: 0 }
+  const rawFreq = n(pt.frequency)
+  // API stores frequency as a 0-1 fraction; display as 0-100 percent.
+  const freqPct = rawFreq <= 1 ? rawFreq * 100 : rawFreq
   return {
-    freq: n(pt.frequency),
+    freq: freqPct,
     ppp: n(pt.ppp),
-    // Convert ppp_percentile (0-100) to an approximate rank out of 100
-    rank: pt.ppp_percentile != null ? Math.max(1, 101 - pt.ppp_percentile) : 0,
+    // Approximate league rank from percentile (99th → #1).
+    rank: pt.ppp_percentile != null ? Math.max(1, 100 - Math.round(pt.ppp_percentile)) : 0,
+    // Play-type endpoints expose FG%, not eFG% — keep value as a 0-1 fraction.
     efg: n(pt.fg_pct),
   }
 }

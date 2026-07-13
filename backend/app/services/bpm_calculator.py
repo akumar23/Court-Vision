@@ -27,8 +27,9 @@ REPLACEMENT_LEVEL = Decimal("-2.0")
 # Full season games for VORP prorating
 FULL_SEASON_GAMES = 82
 
-# Team minutes per game (5 players x 48 minutes)
-TEAM_MINUTES_PER_GAME = Decimal("240")
+# Available clock minutes per game (not 5×48 team-player minutes).
+# Basketball-Reference VORP uses MP / (48 × team_games) as playing-time share.
+CLOCK_MINUTES_PER_GAME = Decimal("48")
 
 # Quantization for output
 TWO_PLACES = Decimal("0.01")
@@ -308,7 +309,10 @@ class BPMCalculator:
     ) -> Decimal:
         """Calculate Value Over Replacement Player.
 
-        VORP = [BPM - (-2.0)] * (% of team minutes) * (team_games / 82)
+        VORP = [BPM - (-2.0)] * (% of available minutes) * (team_games / 82)
+
+        where % of available minutes = MP / (48 × games_played), matching
+        Basketball-Reference's published definition.
 
         Args:
             bpm: Final (team-adjusted) BPM.
@@ -318,15 +322,15 @@ class BPMCalculator:
         Returns:
             VORP value.
         """
-        team_total_minutes = TEAM_MINUTES_PER_GAME * Decimal(games_played)
+        available_minutes = CLOCK_MINUTES_PER_GAME * Decimal(games_played)
 
-        if team_total_minutes == 0:
+        if available_minutes == 0:
             return Decimal("0")
 
-        pct_team_minutes = minutes / team_total_minutes
+        pct_minutes = minutes / available_minutes
         season_fraction = Decimal(games_played) / Decimal(FULL_SEASON_GAMES)
 
-        vorp = (bpm - REPLACEMENT_LEVEL) * pct_team_minutes * season_fraction
+        vorp = (bpm - REPLACEMENT_LEVEL) * pct_minutes * season_fraction
         return vorp
 
     def calculate_all(self, players: list[PlayerBPMInput]) -> dict[int, BPMResult]:

@@ -79,11 +79,11 @@ def main():
         ("phase1", "Phase 1: Traditional + Tracking Stats", [
             sys.executable, "-m", "scripts.fetch_data", "--season", season,
         ]),
-        ("phase2", "Phase 2: Computed Advanced (PER, BPM, WS)", [
-            sys.executable, "-m", "scripts.fetch_phase2_data", "--season", season,
-        ]),
-        ("advanced", "Phase 3: Advanced Stats + Shot Zones + Clutch + Defense", [
+        ("advanced", "Phase 2: Advanced Stats + Shot Zones + Clutch + Defense", [
             sys.executable, "-m", "scripts.fetch_advanced_data", "--season", season,
+        ]),
+        ("phase2", "Phase 3: Computed Advanced (PER, BPM, WS)", [
+            sys.executable, "-m", "scripts.fetch_phase2_data", "--season", season,
         ]),
         ("play_types", "Phase 4: Play Type Stats", [
             sys.executable, "-m", "scripts.fetch_play_type_data", "--season", season,

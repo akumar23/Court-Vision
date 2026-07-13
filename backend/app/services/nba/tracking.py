@@ -8,6 +8,7 @@ from decimal import Decimal
 from app.core.season_type import SeasonType, normalise, to_nba_api_form
 from app.services import nba_data as _nd
 from app.services.nba.models import PlayerTrackingData
+from app.services.nba.utils import prefer_season_total_rows
 from app.services.redis_cache import CacheKeyPrefix
 
 logger = logging.getLogger(__name__)
@@ -110,17 +111,15 @@ class TrackingMixin:
 
         logger.info("Fetching traditional stats...")
         print("  - Fetching traditional stats...")
-        traditional = {
-            p["PLAYER_ID"]: p for p in self.get_traditional_stats(season, st)
-        }
+        traditional = prefer_season_total_rows(self.get_traditional_stats(season, st))
 
         logger.info("Fetching touch stats...")
         print("  - Fetching touch stats...")
-        touches = {p["PLAYER_ID"]: p for p in self.get_touch_stats(season, st)}
+        touches = prefer_season_total_rows(self.get_touch_stats(season, st))
 
         logger.info("Fetching hustle stats...")
         print("  - Fetching hustle stats...")
-        hustle = {p["PLAYER_ID"]: p for p in self.get_hustle_stats(season, st)}
+        hustle = prefer_season_total_rows(self.get_hustle_stats(season, st))
 
         combined: dict[int, PlayerTrackingData] = {}
 
@@ -191,6 +190,7 @@ class TrackingMixin:
                 fga=trad.get("FGA", 0) or 0,
                 fg3m=trad.get("FG3M", 0) or 0,
                 fg3a=trad.get("FG3A", 0) or 0,
+                personal_fouls=trad.get("PF", 0) or 0,
             )
 
         logger.info("Combined data for %d players", len(combined))

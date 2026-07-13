@@ -36,6 +36,7 @@ class SeasonStats(Base):
     total_ftm: Mapped[int | None]
     total_fta: Mapped[int | None]
     total_plus_minus: Mapped[int | None]
+    total_personal_fouls: Mapped[int | None]
 
     # Aggregated tracking - Offensive
     total_touches: Mapped[int | None]

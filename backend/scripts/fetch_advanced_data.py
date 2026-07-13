@@ -20,7 +20,6 @@ Usage:
 import argparse
 import logging
 import sys
-from decimal import Decimal
 from pathlib import Path
 
 # Add parent directory to path for imports
@@ -33,6 +32,7 @@ from app.models import Player
 from app.models.advanced_stats import PlayerAdvancedStats
 from app.models.clutch_stats import PlayerClutchStats as PlayerClutchStatsModel
 from app.models.defensive_matchups import PlayerDefensiveStats as PlayerDefensiveStatsModel
+from app.models.season_stats import SeasonStats
 from app.models.shot_zones import PlayerShotZones as PlayerShotZonesModel
 from app.services.nba_data import NBADataService
 from app.services.rate_limiter import (
@@ -43,7 +43,9 @@ from app.services.rate_limiter import (
 from app.services.redis_cache import redis_cache
 from scripts.shared import (
     create_tables,
+    flatten_shot_location_rows,
     generate_seasons as generate_season_range,
+    prefer_season_total_rows,
     safe_decimal,
     safe_int,
     setup_logging,
@@ -82,7 +84,7 @@ def fetch_and_store_advanced_data(
     print("\nStep 1: Fetching advanced stats...")
     try:
         advanced_data = service.get_advanced_stats(season)
-        advanced_by_player = {p["PLAYER_ID"]: p for p in advanced_data}
+        advanced_by_player = prefer_season_total_rows(advanced_data)
         print(f"  - Fetched advanced stats for {len(advanced_by_player)} players")
         logger.info("Fetched advanced stats for %d players", len(advanced_by_player))
     except (CircuitBreakerError, RateLimitError) as e:
@@ -93,9 +95,9 @@ def fetch_and_store_advanced_data(
     # Step 2: Fetch shot location stats
     print("\nStep 2: Fetching shot location stats...")
     try:
-        shot_data = service.get_shot_location_stats(season)
-        print(f"  - Fetched shot location data for {len(shot_data)} players")
-        logger.info("Fetched shot location data for %d players", len(shot_data))
+        shot_data = flatten_shot_location_rows(service.get_shot_location_stats(season))
+        print(f"  - Fetched shot location data for {len(shot_data)} zone records")
+        logger.info("Fetched shot location data for %d zone records", len(shot_data))
     except (CircuitBreakerError, RateLimitError) as e:
         print(f"  [ERROR] Failed to fetch shot location stats: {e}")
         logger.error("Failed to fetch shot location stats: %s", e)
@@ -116,7 +118,7 @@ def fetch_and_store_advanced_data(
     print("\nStep 4: Fetching clutch stats...")
     try:
         clutch_data = service.get_clutch_stats(season)
-        clutch_by_player = {p["PLAYER_ID"]: p for p in clutch_data}
+        clutch_by_player = prefer_season_total_rows(clutch_data)
         print(f"  - Fetched clutch stats for {len(clutch_by_player)} players")
         logger.info("Fetched clutch stats for %d players", len(clutch_by_player))
     except (CircuitBreakerError, RateLimitError) as e:
@@ -164,7 +166,7 @@ def fetch_and_store_advanced_data(
     print("\nStep 6: Fetching isolation defense stats...")
     try:
         iso_defense = service.get_defensive_play_type_stats("Isolation", season)
-        iso_def_by_player = {p["PLAYER_ID"]: p for p in iso_defense}
+        iso_def_by_player = prefer_season_total_rows(iso_defense)
         print(f"  - Fetched isolation defense for {len(iso_def_by_player)} players")
         logger.info("Fetched isolation defense for %d players", len(iso_def_by_player))
     except Exception as e:
@@ -237,6 +239,21 @@ def fetch_and_store_advanced_data(
                 adv_stats.e_pace = safe_decimal(adv.get("E_PACE"))
                 adv_stats.pace_per40 = safe_decimal(adv.get("PACE_PER40"))
                 adv_stats.poss = safe_int(adv.get("POSS"))
+
+                # Prefer official Advanced POSS over minutes×2 estimates for
+                # per-75 and defensive rate denominators.
+                poss = adv_stats.poss
+                if poss and poss > 0:
+                    season_stats = (
+                        db.query(SeasonStats)
+                        .filter(
+                            SeasonStats.player_id == player.id,
+                            SeasonStats.season == season,
+                        )
+                        .first()
+                    )
+                    if season_stats:
+                        season_stats.estimated_possessions = poss
 
             # Upsert clutch stats
             clutch = clutch_by_player.get(player_id)
@@ -359,55 +376,8 @@ def fetch_and_store_advanced_data(
     elif isinstance(league_averages, dict):
         league_avg_lookup = {k: safe_decimal(v) for k, v in league_averages.items()}
 
-    # The NBA API's LeagueDashPlayerShotLocations returns data with
-    # nested/tuple column headers: (zone_name, stat_name) e.g.
-    # ('Restricted Area', 'FGM'), ('', 'PLAYER_ID'). Flatten each
-    # player row into multiple per-zone records for storage.
-    def _flatten_shot_data(shot_data: list[dict]) -> list[dict]:
-        """Convert nested per-player shot data into per-zone records."""
-        flat_records = []
-        for row in shot_data:
-            # Extract player ID from tuple or flat key
-            player_id = None
-            for key, val in row.items():
-                if isinstance(key, tuple):
-                    if key[1] == "PLAYER_ID" or str(key[1]) == "PLAYER_ID":
-                        player_id = val
-                        break
-                elif key == "PLAYER_ID":
-                    player_id = val
-                    break
-
-            if not player_id:
-                continue
-
-            # Collect zone data from tuple keys
-            zones: dict[str, dict] = {}
-            total_fga = Decimal(0)
-            for key, val in row.items():
-                if not isinstance(key, tuple) or len(key) != 2:
-                    continue
-                zone_name, stat_name = str(key[0]), str(key[1])
-                if not zone_name:  # Skip metadata columns like ('', 'PLAYER_ID')
-                    continue
-                if zone_name not in zones:
-                    zones[zone_name] = {"PLAYER_ID": player_id, "ZONE_NAME": zone_name}
-                zones[zone_name][stat_name] = val
-                if stat_name == "FGA" and val is not None:
-                    total_fga += Decimal(str(val))
-
-            for zone_name, zone_dict in zones.items():
-                zone_dict["TOTAL_FGA"] = total_fga
-                flat_records.append(zone_dict)
-
-        return flat_records
-
-    # Check if data has tuple keys (nested format) or flat keys
-    if shot_data and any(isinstance(k, tuple) for k in shot_data[0].keys()):
-        shot_records = _flatten_shot_data(shot_data)
-        logger.info("Flattened %d players into %d zone records", len(shot_data), len(shot_records))
-    else:
-        shot_records = shot_data
+    # Shot zones were already flattened above via flatten_shot_location_rows.
+    shot_records = shot_data
 
     for shot_row in shot_records:
         try:

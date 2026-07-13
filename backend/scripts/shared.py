@@ -141,3 +141,10 @@ def build_nba_id_lookup(db: Session) -> dict[int, int]:
         p.nba_id: p.id
         for p in db.query(Player.nba_id, Player.id).all()
     }
+
+
+# Re-export NBA row helpers so fetch scripts have one import path.
+from app.services.nba.utils import (  # noqa: E402
+    flatten_shot_location_rows,
+    prefer_season_total_rows,
+)

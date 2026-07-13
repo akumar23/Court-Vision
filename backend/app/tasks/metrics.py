@@ -138,13 +138,8 @@ def recalculate_metrics(self, season: str) -> dict:
                     total_possessions=est_possessions,
                 )
 
-                # Calculate overall metric (weighted: 60% offensive, 40% defensive)
-                if offensive_metric > 0 or defensive_metric > 0:
-                    overall_metric = (
-                        offensive_metric * Decimal("0.6") + defensive_metric * Decimal("0.4")
-                    )
-                else:
-                    overall_metric = Decimal(0)
+                # Calculate overall metric after percentiles (below)
+                overall_metric = Decimal(0)
 
                 # Update stats
                 stats.offensive_metric = offensive_metric
@@ -195,7 +190,7 @@ def recalculate_metrics(self, season: str) -> dict:
 
 
 def _recalculate_percentiles(db, season: str) -> dict:
-    """Recalculate league percentiles for all metrics.
+    """Recalculate league percentiles and scale-normalized overall metrics.
 
     Args:
         db: Database session
@@ -205,33 +200,19 @@ def _recalculate_percentiles(db, season: str) -> dict:
         dict with count of players processed
     """
     from app.models import SeasonStats
+    from app.services.metrics import apply_metric_percentiles_and_overall
 
-    # Get all stats with valid metrics
-    stats = (
-        db.query(SeasonStats)
-        .filter(SeasonStats.season == season)
-        .filter(SeasonStats.offensive_metric > 0)
-        .all()
-    )
+    stats = db.query(SeasonStats).filter(SeasonStats.season == season).all()
 
     if not stats:
-        logger.warning("No stats with metrics found for percentile calculation")
+        logger.warning("No stats found for percentile calculation")
         return {"count": 0}
 
-    # Sort and assign offensive percentiles
-    off_sorted = sorted(stats, key=lambda x: x.offensive_metric or 0)
-    for i, stat in enumerate(off_sorted):
-        stat.offensive_percentile = int((i / len(off_sorted)) * 100)
-
-    # Sort and assign defensive percentiles
-    def_sorted = sorted(stats, key=lambda x: x.defensive_metric or 0)
-    for i, stat in enumerate(def_sorted):
-        stat.defensive_percentile = int((i / len(def_sorted)) * 100)
-
+    count = apply_metric_percentiles_and_overall(stats)
     db.commit()
-    logger.info("Percentiles recalculated for %d players", len(stats))
+    logger.info("Percentiles recalculated for %d players", count)
 
-    return {"count": len(stats)}
+    return {"count": count}
 
 
 @celery_app.task(bind=True)

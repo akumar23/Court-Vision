@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import SessionLocal, engine
 from app.models import Per75Stats, Player, SeasonStats
-from app.services.metrics import MetricsCalculator
+from app.services.metrics import MetricsCalculator, apply_metric_percentiles_and_overall
 from app.services.nba_data import NBADataService, PlayerTrackingData, nba_data_service
 from app.services.per_75_calculator import per_75_calculator
 from app.services.rate_limiter import (
@@ -213,8 +213,9 @@ def fetch_and_store_data(
                 contests_per_100 = (
                     Decimal(total_contests * 100) / Decimal(est_def_possessions)
                 )
-                # Steals not in tracking data, estimate from traditional
-                steals_per_100 = Decimal(0)  # Would need to add steals to tracking data
+                steals_per_100 = (
+                    Decimal(data.steals * 100) / Decimal(est_def_possessions)
+                )
                 charges_per_100 = (
                     Decimal(data.charges_drawn * 100) / Decimal(est_def_possessions)
                 )
@@ -239,14 +240,8 @@ def fetch_and_store_data(
                 total_possessions=est_def_possessions,
             )
 
-            # Overall metric (weighted average)
-            if offensive_metric > 0 or defensive_metric > 0:
-                overall_metric = (
-                    offensive_metric * Decimal("0.6")
-                    + defensive_metric * Decimal("0.4")
-                )
-            else:
-                overall_metric = Decimal(0)
+            # Overall is finalized after all players via percentile normalization
+            overall_metric = Decimal(0)
 
             # Upsert season stats
             season_stats = (
@@ -285,6 +280,7 @@ def fetch_and_store_data(
             season_stats.total_ftm = data.ftm
             season_stats.total_fta = data.fta
             season_stats.total_plus_minus = data.plus_minus
+            season_stats.total_personal_fouls = data.personal_fouls
 
             # Update touch tracking stats
             season_stats.total_touches = data.touches
@@ -445,7 +441,7 @@ def fetch_and_store_data(
 
 
 def calculate_percentiles(season: str, db: Session) -> None:
-    """Calculate league percentiles for all players.
+    """Calculate league percentiles and scale-normalized overall metrics.
 
     Args:
         season: NBA season string
@@ -454,7 +450,6 @@ def calculate_percentiles(season: str, db: Session) -> None:
     stats = (
         db.query(SeasonStats)
         .filter(SeasonStats.season == season)
-        .filter(SeasonStats.offensive_metric > 0)
         .all()
     )
 
@@ -463,19 +458,10 @@ def calculate_percentiles(season: str, db: Session) -> None:
         print("  [WARNING] No stats found for percentile calculation")
         return
 
-    # Sort by offensive metric
-    off_sorted = sorted(stats, key=lambda x: x.offensive_metric or 0)
-    for i, stat in enumerate(off_sorted):
-        stat.offensive_percentile = int((i / len(off_sorted)) * 100)
-
-    # Sort by defensive metric
-    def_sorted = sorted(stats, key=lambda x: x.defensive_metric or 0)
-    for i, stat in enumerate(def_sorted):
-        stat.defensive_percentile = int((i / len(def_sorted)) * 100)
-
+    count = apply_metric_percentiles_and_overall(stats)
     db.commit()
-    print(f"  Percentiles calculated for {len(stats)} players")
-    logger.info("Percentiles calculated for %d players", len(stats))
+    print(f"  Percentiles calculated for {count} players")
+    logger.info("Percentiles calculated for %d players", count)
 
 
 

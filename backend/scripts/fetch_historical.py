@@ -32,15 +32,15 @@ PHASES = [
         "earliest": "2013-14",
     },
     {
-        "key": "phase2",
-        "label": "Computed Advanced (PER, BPM, WS)",
-        "cmd": [sys.executable, "-m", "scripts.fetch_phase2_data"],
-        "earliest": "2013-14",
-    },
-    {
         "key": "advanced",
         "label": "Advanced Stats + Shot Zones + Clutch + Defense",
         "cmd": [sys.executable, "-m", "scripts.fetch_advanced_data"],
+        "earliest": "2013-14",
+    },
+    {
+        "key": "phase2",
+        "label": "Computed Advanced (PER, BPM, WS)",
+        "cmd": [sys.executable, "-m", "scripts.fetch_phase2_data"],
         "earliest": "2013-14",
     },
     {

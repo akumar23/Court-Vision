@@ -208,6 +208,7 @@ def refresh_tracking_data(self, season: str | None = None) -> dict[str, object]:
                         total_contests = data.contested_shots_2pt + data.contested_shots_3pt
                         deflections_per_100 = Decimal(data.deflections * 100) / poss_dec
                         contests_per_100 = Decimal(total_contests * 100) / poss_dec
+                        steals_per_100 = Decimal(data.steals * 100) / poss_dec
                         charges_per_100 = Decimal(data.charges_drawn * 100) / poss_dec
                         loose_balls_per_100 = (
                             Decimal(data.loose_balls_recovered * 100) / poss_dec
@@ -215,23 +216,21 @@ def refresh_tracking_data(self, season: str | None = None) -> dict[str, object]:
                     else:
                         deflections_per_100 = Decimal(0)
                         contests_per_100 = Decimal(0)
+                        steals_per_100 = Decimal(0)
                         charges_per_100 = Decimal(0)
                         loose_balls_per_100 = Decimal(0)
 
                     defensive_metric = calculator.calculate_defensive_metric(
                         deflections_per_100=deflections_per_100,
                         contests_per_100=contests_per_100,
-                        steals_per_100=Decimal(0),
+                        steals_per_100=steals_per_100,
                         charges_per_100=charges_per_100,
                         loose_balls_per_100=loose_balls_per_100,
                         total_possessions=est_def_possessions,
                     )
 
-                    overall_metric = (
-                        offensive_metric * Decimal("0.6") + defensive_metric * Decimal("0.4")
-                        if offensive_metric > 0 or defensive_metric > 0
-                        else Decimal(0)
-                    )
+                    # Overall finalized later via percentile normalization
+                    overall_metric = Decimal(0)
 
                     # Upsert season_stats via ON CONFLICT — idempotent on retry
                     season_stats_values = {
@@ -254,6 +253,7 @@ def refresh_tracking_data(self, season: str | None = None) -> dict[str, object]:
                         "total_ftm": data.ftm,
                         "total_fta": data.fta,
                         "total_plus_minus": data.plus_minus,
+                        "total_personal_fouls": data.personal_fouls,
                         "total_touches": data.touches,
                         "total_front_court_touches": data.front_court_touches,
                         "total_time_of_possession": data.time_of_possession,
@@ -377,22 +377,12 @@ def refresh_tracking_data(self, season: str | None = None) -> dict[str, object]:
 
         db.commit()
 
-        # Calculate percentiles
-        stats = (
-            db.query(SeasonStats)
-            .filter(SeasonStats.season == season, SeasonStats.offensive_metric > 0)
-            .all()
-        )
+        # Calculate percentiles + scale-normalized overall
+        from app.services.metrics import apply_metric_percentiles_and_overall
 
+        stats = db.query(SeasonStats).filter(SeasonStats.season == season).all()
         if stats:
-            off_sorted = sorted(stats, key=lambda x: x.offensive_metric or 0)
-            for i, stat in enumerate(off_sorted):
-                stat.offensive_percentile = int((i / len(off_sorted)) * 100)
-
-            def_sorted = sorted(stats, key=lambda x: x.defensive_metric or 0)
-            for i, stat in enumerate(def_sorted):
-                stat.defensive_percentile = int((i / len(def_sorted)) * 100)
-
+            apply_metric_percentiles_and_overall(stats)
             db.commit()
 
         logger.info(
@@ -847,6 +837,7 @@ def refresh_advanced_data(self, season: str | None = None) -> dict[str, object]:
     from app.models.advanced_stats import PlayerAdvancedStats
     from app.models.clutch_stats import PlayerClutchStats as PlayerClutchStatsModel
     from app.models.defensive_matchups import PlayerDefensiveStats as PlayerDefensiveStatsModel
+    from app.models.season_stats import SeasonStats
     from app.models.shot_zones import PlayerShotZones as PlayerShotZonesModel
     from app.services.nba_data import NBADataService
     from scripts.shared import safe_decimal, safe_int
@@ -858,10 +849,12 @@ def refresh_advanced_data(self, season: str | None = None) -> dict[str, object]:
     try:
         service = NBADataService(bypass_cache=True)
 
+        from app.services.nba.utils import flatten_shot_location_rows, prefer_season_total_rows
+
         # Fetch advanced stats
         try:
             advanced_data = service.get_advanced_stats(season)
-            advanced_by_player = {p["PLAYER_ID"]: p for p in advanced_data}
+            advanced_by_player = prefer_season_total_rows(advanced_data)
         except (CircuitBreakerError, RateLimitError) as e:
             logger.error("Failed to fetch advanced stats: %s", e, exc_info=True)
             raise self.retry(exc=e) from e
@@ -869,7 +862,7 @@ def refresh_advanced_data(self, season: str | None = None) -> dict[str, object]:
         # Fetch clutch stats
         try:
             clutch_data = service.get_clutch_stats(season)
-            clutch_by_player = {p["PLAYER_ID"]: p for p in clutch_data}
+            clutch_by_player = prefer_season_total_rows(clutch_data)
         except (CircuitBreakerError, RateLimitError) as e:
             logger.error("Failed to fetch clutch stats: %s", e, exc_info=True)
             clutch_by_player = {}
@@ -898,14 +891,16 @@ def refresh_advanced_data(self, season: str | None = None) -> dict[str, object]:
 
         try:
             iso_defense = service.get_defensive_play_type_stats("Isolation", season)
-            iso_def_by_player = {p["PLAYER_ID"]: p for p in iso_defense}
+            iso_def_by_player = prefer_season_total_rows(iso_defense)
         except (CircuitBreakerError, RateLimitError) as e:
             logger.error("Failed to fetch isolation defense stats: %s", e, exc_info=True)
             iso_def_by_player = {}
 
         # Fetch shot zone data
         try:
-            shot_data = service.get_shot_location_stats(season)
+            shot_data = flatten_shot_location_rows(
+                service.get_shot_location_stats(season)
+            )
         except (CircuitBreakerError, RateLimitError) as e:
             logger.error("Failed to fetch shot location stats: %s", e, exc_info=True)
             shot_data = []
@@ -975,6 +970,19 @@ def refresh_advanced_data(self, season: str | None = None) -> dict[str, object]:
                                 set_=adv_update,
                             )
                         )
+                        # Prefer official Advanced POSS over minutes×2 estimates.
+                        poss = adv_values.get("poss")
+                        if poss and poss > 0:
+                            season_stats = (
+                                db.query(SeasonStats)
+                                .filter(
+                                    SeasonStats.player_id == player.id,
+                                    SeasonStats.season == season,
+                                )
+                                .first()
+                            )
+                            if season_stats:
+                                season_stats.estimated_possessions = poss
 
                     # Clutch stats upsert
                     clutch = clutch_by_player.get(player_id)

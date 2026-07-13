@@ -269,7 +269,7 @@ def fetch_and_store_game_logs(
     )
 
     if all_consistency:
-        # Sort by game_score_cv ascending (lower = more consistent = higher percentile)
+        # Sort by game_score_cv descending (higher CV = less consistent = lower percentile)
         sorted_by_cv = sorted(
             [c for c in all_consistency if c.game_score_cv is not None],
             key=lambda c: float(c.game_score_cv),
